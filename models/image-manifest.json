@@ -3,84 +3,84 @@
     "destination": "checkpoints/DreamShaperXL_Turbo_dpmppSdeKarras_half_pruned_6.safetensors",
     "size": 6939220250,
     "url": null,
-    "sha256": null
+    "sha256": "676f0d60c8e860146d5e8a0d802599cadd04e7cadf85c283f189f41f01c9e359"
   },
   {
     "destination": "checkpoints/Illustrious-XL-v1.0.safetensors",
     "size": 6938040736,
     "url": null,
-    "sha256": null
+    "sha256": "735cf3fefcbdc4f7817f53247e38b836ffd27c7641af6d8daa21d245242cb4bd"
   },
   {
     "destination": "checkpoints/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
     "size": 7105348188,
     "url": null,
-    "sha256": null
+    "sha256": "c9e3e68f89b8e38689e1097d4be4573cf308de4e3fd044c64ca697bdb4aa8bca"
   },
   {
     "destination": "checkpoints/sd_xl_base_1.0.safetensors",
     "size": 6938078334,
     "url": null,
-    "sha256": null
+    "sha256": "31e35c80fc4829d14f90153f4c74cd59c90b779f6afe05a74cd6120b893f7e5b"
   },
   {
     "destination": "clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
     "size": 2528373448,
     "url": null,
-    "sha256": null
+    "sha256": "6ca9667da1ca9e0b0f75e46bb030f7e011f44f86cbfb8d5a36590fcd7507b030"
   },
   {
     "destination": "controlnet/control-lora-openposeXL2-rank256.safetensors",
     "size": 774423024,
     "url": null,
-    "sha256": null
+    "sha256": "8afa079285bf9384eaf8f6322884cb4f24bbe405da490f91f5540d3bff585e75"
   },
   {
     "destination": "diffusion_models/zit_CyberRealistic_v9-Q4_K.gguf",
     "size": 5151107136,
     "url": null,
-    "sha256": null
+    "sha256": "93c968c2902722da9e51cef5e9d07eee7ee34d3db7f07bf129adcbd6b5252ef6"
   },
   {
     "destination": "ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors",
     "size": 847517512,
     "url": null,
-    "sha256": null
+    "sha256": "677ad8860204f7d0bfba12d29e6c31ded9beefdf3e4bbd102518357d31a292c1"
   },
   {
     "destination": "sams/sam_vit_b_01ec64.pth",
     "size": 375042383,
     "url": null,
-    "sha256": null
+    "sha256": "ec2df62732614e57411cdcf32a23ffdf28910380d03139ee0f4fcbe91eb8c912"
   },
   {
     "destination": "text_encoders/Qwen3-4B-Q4_K_M.gguf",
     "size": 2497280256,
     "url": null,
-    "sha256": null
+    "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5"
   },
   {
     "destination": "ultralytics/bbox/face_yolov8n.pt",
     "size": 6230011,
     "url": null,
-    "sha256": null
+    "sha256": "70b640f8f60b1cf0dcc72f30caf3da9495eb2fb6509da48c53374ad6806e6a9c"
   },
   {
     "destination": "upscale_models/RealESRGAN_x4plus.pth",
     "size": 67040989,
     "url": null,
-    "sha256": null
+    "sha256": "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"
   },
   {
     "destination": "vae/ae.safetensors",
     "size": 335304388,
     "url": null,
-    "sha256": null
+    "sha256": "afc8e28272cd15db3919bacdb6918ce9c1ed22e96cb12c4d5ed0fba823529e38"
   },
   {
     "destination": "vae/vae-ft-mse-840000-ema-pruned.safetensors",
     "size": 334641190,
     "url": null,
-    "sha256": null
+    "sha256": "735e4c3a447a3255760d7f86845f09f937809baa529c17370d83e4c3758f3c75"
   }
 ]
