@@ -4,7 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/installer/environment.sh"
 
-BASE="${LOCAL_AI_HOME:-$HOME/local-ai}"
+BASE="${LOCAL_AI_HOME:-$HOME/.local/share/local-ai-center}"
 
 case "${1:-help}" in
     check)

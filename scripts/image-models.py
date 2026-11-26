@@ -4,7 +4,7 @@ from pathlib import Path
 
 base = Path(os.environ.get(
     "LOCAL_AI_HOME",
-    str(Path.home() / "local-ai")
+    str(Path.home() / ".local/share/local-ai-center")
 ))
 
 root = base / "ComfyUI/models"
