@@ -1,0 +1,21 @@
+{
+  "models": [
+    {
+      "id": "wan21-1.3b",
+      "name": "Wan 2.1 1.3B",
+      "mode": "text-to-video",
+      "recommended_vram_gb": 8,
+      "width": 480,
+      "height": 272,
+      "frames": 33,
+      "fps": 16,
+      "steps": 20,
+      "experimental": true,
+      "files": [
+        "diffusion_models/wan2.1_t2v_1.3B_fp16.safetensors",
+        "text_encoders/umt5_xxl_fp8_e4m3fn_scaled.safetensors",
+        "vae/wan_2.1_vae.safetensors"
+      ]
+    }
+  ]
+}
