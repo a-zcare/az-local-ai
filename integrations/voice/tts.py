@@ -16,7 +16,7 @@ if args.lang == "ru":
     torch.set_num_threads(4)
 
     model, _ = torch.hub.load(
-        repo_or_dir="snakers4/silero-models",
+        repo_or_dir="snakers4/silero-models:e382298387332f2bf461fe6eadfde99104611b0c",
         model="silero_tts",
         language="ru",
         speaker="v4_ru",

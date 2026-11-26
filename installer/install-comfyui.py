@@ -20,6 +20,7 @@ TARGET = BASE / "ComfyUI"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--install", action="store_true")
+parser.add_argument("--resume", action="store_true")
 args = parser.parse_args()
 
 versions = json.loads(
@@ -54,7 +55,7 @@ for cmd in ("git", "uv"):
     if not shutil.which(cmd):
         raise SystemExit(f"Missing dependency: {cmd}")
 
-if TARGET.exists():
+if TARGET.exists() and not args.resume:
     raise SystemExit(
         "Target already exists. Refusing to overwrite."
     )
@@ -69,14 +70,23 @@ for name, config in versions.items():
 
     destination.parent.mkdir(parents=True, exist_ok=True)
 
-    run("git", "clone", config["repository"], str(destination))
+    if destination.exists():
+        result = subprocess.check_output(
+            ["git", "-C", str(destination), "remote", "get-url", "origin"], text=True
+        ).strip()
+        if result != config["repository"]:
+            raise SystemExit(f"Unexpected repository: {destination}")
+    else:
+        run("git", "clone", config["repository"], str(destination))
 
-    run(
-        "git", "-C", str(destination),
-        "checkout", "--detach", config["commit"]
-    )
+    actual = subprocess.check_output(
+        ["git", "-C", str(destination), "rev-parse", "HEAD"], text=True
+    ).strip()
+    if actual != config["commit"]:
+        run("git", "-C", str(destination), "checkout", "--detach", config["commit"])
 
-run("uv", "venv", "--python", "3.12", str(TARGET / ".venv"))
+if not (TARGET / ".venv/bin/python").exists():
+    run("uv", "venv", "--python", "3.12", str(TARGET / ".venv"))
 
 python = str(TARGET / ".venv/bin/python")
 

@@ -37,3 +37,5 @@ configs/comfyui-nodes.json
 *.tar.gz
 *.sha256
 *.pyc
+
+/dist/

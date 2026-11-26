@@ -11,19 +11,60 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
-
     steps:
       - uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
+      - name: Validate source, profiles and Compose
+        env:
+          LAC_VALIDATE_COMPOSE: '1'
+        run: |
+          python3 tests/validate.py
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
+          python3 installer/init-config.py
+          docker compose --profile '*' config --quiet
+      - name: Scan tracked Git history
+        run: |
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          curl -fsSL https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_checksums.txt -o "$RUNNER_TEMP/gitleaks-checksums.txt"
+          cd "$RUNNER_TEMP"
+          mv gitleaks.tar.gz gitleaks_8.30.1_linux_x64.tar.gz
+          awk '$2 == "gitleaks_8.30.1_linux_x64.tar.gz"' gitleaks-checksums.txt | sha256sum --check
+          tar -xzf gitleaks_8.30.1_linux_x64.tar.gz gitleaks
+          cd "$GITHUB_WORKSPACE"
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner --log-opts='--all'
+      - name: Smoke test Voice Studio API
+        run: |
+          python3 -m pip install -r integrations/voice/requirements-api.txt
+          python3 tests/smoke-release.py --voice
+      - name: Build installer ZIP
+        run: |
+          python3 release/package.py
+          cd dist
+          sha256sum -c *.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Local-AI-Center-v0.1.0-alpha-Windows-WSL2
+          path: |
+            dist/*.zip
+            dist/*.sha256
+          if-no-files-found: error
 
-      - name: Validate project files
-        run: python3 tests/validate.py
-
-      - name: Generate configuration
-        run: python3 installer/init-config.py
-
-      - name: Validate Docker Compose
-        run: docker compose --profile '*' config --quiet
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v4
+      - name: Parse PowerShell and check launcher routing
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/check-powershell.ps1
+      - name: Installer dry run
+        run: |
+          $output = powershell.exe -NoProfile -ExecutionPolicy Bypass -File release/Install-LocalAI.ps1 -DryRun -Profile full
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $plan = ($output -join [Environment]::NewLine) | ConvertFrom-Json
+          if ($plan.Mode -ne 'Dry run' -or 'codex-gpt' -notin $plan.Components -or 'codex-qwen' -notin $plan.Components) { exit 1 }

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voice Studio</title>
+<style>
+  body { font: 1rem system-ui, sans-serif; max-width: 44rem; margin: 2rem auto; padding: 0 1rem; color-scheme: light dark; }
+  form { display: grid; gap: .65rem; padding: 1rem 0; }
+  textarea { min-height: 5rem; padding: .6rem; font: inherit; }
+  button { padding: .55rem 1rem; justify-self: start; font: inherit; }
+  pre { white-space: pre-wrap; }
+</style>
+<main>
+  <h1>Voice Studio</h1>
+  <form id="speech">
+    <h2>Text to speech</h2>
+    <label for="words">Text</label>
+    <textarea id="words" maxlength="4000" required></textarea>
+    <label for="voice">Voice</label>
+    <select id="voice"><option value="ru">Russian · Silero</option><option value="en">English · Kokoro</option></select>
+    <button>Generate audio</button>
+    <audio controls id="audio" hidden></audio>
+  </form>
+  <form id="transcribe">
+    <h2>Transcription</h2>
+    <label for="recording">Audio file (up to 25 MB)</label>
+    <input id="recording" name="file" type="file" accept="audio/*,video/*" required>
+    <label for="language">Language</label>
+    <select id="language" name="language"><option value="en">English</option><option value="ru">Russian</option></select>
+    <button>Transcribe</button>
+    <pre id="transcript"></pre>
+  </form>
+  <p id="status" role="status"></p>
+</main>
+<script>
+  const byId = (id) => document.getElementById(id);
+  function submit(id, action) {
+    byId(id).addEventListener('submit', async (event) => {
+      event.preventDefault();
+      event.submitter.disabled = true;
+      byId('status').textContent = 'Processing…';
+      try {
+        await action(event.target);
+        byId('status').textContent = 'Completed.';
+      } catch (error) {
+        byId('status').textContent = error.message;
+      } finally {
+        event.submitter.disabled = false;
+      }
+    });
+  }
+
+  async function checked(response) {
+    if (response.ok) return response;
+    let detail;
+    try { detail = (await response.json()).detail; } catch {}
+    throw new Error(typeof detail === 'string' ? detail : 'The request failed.');
+  }
+
+  submit('speech', async () => {
+    const response = await checked(await fetch('/v1/audio/speech', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ input: byId('words').value, voice: byId('voice').value }),
+    }));
+    const player = byId('audio');
+    if (player.src) URL.revokeObjectURL(player.src);
+    player.src = URL.createObjectURL(await response.blob());
+    player.hidden = false;
+  });
+
+  submit('transcribe', async (form) => {
+    const response = await checked(await fetch('/v1/audio/transcriptions', {
+      method: 'POST', body: new FormData(form),
+    }));
+    byId('transcript').textContent = (await response.json()).text;
+  });
+</script>
+</html>

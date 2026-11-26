@@ -1,0 +1,8 @@
+{
+  "lite": ["ollama", "open-webui"],
+  "standard": ["@lite", "searxng", "qdrant"],
+  "developer": ["@standard", "litellm", "mcp", "aider", "continue", "codex-gpt", "codex-qwen", "playwright"],
+  "creative": ["@standard", "comfyui", "whisper", "silero", "kokoro"],
+  "full": ["@developer", "@creative", "n8n", "paddleocr", "docling"],
+  "custom": []
+}

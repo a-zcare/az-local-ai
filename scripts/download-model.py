@@ -43,6 +43,9 @@ def checksum(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
 
+if target.is_symlink():
+    raise SystemExit("Unexpected model symbolic link")
+
 if target.exists():
     if (
         target.stat().st_size == args.size
@@ -59,6 +62,9 @@ while not parent.exists():
 
 free = shutil.disk_usage(parent).free
 partial = target.with_name(target.name + ".part")
+
+if partial.is_symlink():
+    raise SystemExit("Unexpected partial model symbolic link")
 
 downloaded = partial.stat().st_size if partial.exists() else 0
 remaining = max(0, args.size - downloaded)
@@ -77,17 +83,18 @@ if not args.install:
 
 target.parent.mkdir(parents=True, exist_ok=True)
 
-subprocess.run([
-    "curl",
-    "--fail",
-    "--location",
-    "--proto", "=https",
-    "--proto-redir", "=https",
-    "--retry", "3",
-    "--continue-at", "-",
-    "--output", str(partial),
-    args.url
-], check=True)
+if downloaded < args.size:
+    subprocess.run([
+        "curl",
+        "--fail",
+        "--location",
+        "--proto", "=https",
+        "--proto-redir", "=https",
+        "--retry", "3",
+        "--continue-at", "-",
+        "--output", str(partial),
+        args.url
+    ], check=True)
 
 if partial.stat().st_size != args.size:
     raise SystemExit("File size mismatch")
