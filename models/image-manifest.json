@@ -1,0 +1,86 @@
+[
+  {
+    "destination": "checkpoints/DreamShaperXL_Turbo_dpmppSdeKarras_half_pruned_6.safetensors",
+    "size": 6939220250,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "checkpoints/Illustrious-XL-v1.0.safetensors",
+    "size": 6938040736,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "checkpoints/Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+    "size": 7105348188,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "checkpoints/sd_xl_base_1.0.safetensors",
+    "size": 6938078334,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "clip_vision/CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors",
+    "size": 2528373448,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "controlnet/control-lora-openposeXL2-rank256.safetensors",
+    "size": 774423024,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "diffusion_models/zit_CyberRealistic_v9-Q4_K.gguf",
+    "size": 5151107136,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "ipadapter/ip-adapter-plus-face_sdxl_vit-h.safetensors",
+    "size": 847517512,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "sams/sam_vit_b_01ec64.pth",
+    "size": 375042383,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "text_encoders/Qwen3-4B-Q4_K_M.gguf",
+    "size": 2497280256,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "ultralytics/bbox/face_yolov8n.pt",
+    "size": 6230011,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "upscale_models/RealESRGAN_x4plus.pth",
+    "size": 67040989,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "vae/ae.safetensors",
+    "size": 335304388,
+    "url": null,
+    "sha256": null
+  },
+  {
+    "destination": "vae/vae-ft-mse-840000-ema-pruned.safetensors",
+    "size": 334641190,
+    "url": null,
+    "sha256": null
+  }
+]
