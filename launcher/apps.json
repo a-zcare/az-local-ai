@@ -1,0 +1,13 @@
+{
+  "name": "Local AI Center",
+  "version": "0.1.0",
+  "apps": [
+    {"name":"AI Chat","port_key":"WEBUI_PORT","port":3001,"path":"/"},
+    {"name":"Image Studio","port":8190,"path":"/"},
+    {"name":"Automation","port_key":"N8N_PORT","port":5678,"path":"/"},
+    {"name":"Web Search","port_key":"SEARXNG_PORT","port":8888,"path":"/"},
+    {"name":"Vector Database","port_key":"QDRANT_PORT","port":6333,"path":"/dashboard"},
+    {"name":"AI Gateway","port":4000,"path":"/ui/"},
+    {"name":"MCP Tools","port":8010,"path":"/docs"}
+  ]
+}

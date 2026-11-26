@@ -1,0 +1,62 @@
+name: local-ai-center
+
+services:
+  open-webui:
+    image: ${WEBUI_IMAGE:-ghcr.io/open-webui/open-webui:main}
+    profiles: [core]
+    network_mode: host
+    environment:
+      HOST: 127.0.0.1
+      PORT: ${WEBUI_PORT:-3001}
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      ENABLE_WEB_SEARCH: ${ENABLE_WEB_SEARCH:-false}
+      WEB_SEARCH_ENGINE: searxng
+      SEARXNG_QUERY_URL: http://127.0.0.1:${SEARXNG_PORT:-8888}/search?q=<query>
+      VECTOR_DB: ${VECTOR_DB:-chroma}
+      QDRANT_URI: http://127.0.0.1:${QDRANT_PORT:-6333}
+      RAG_EMBEDDING_ENGINE: ollama
+      RAG_EMBEDDING_MODEL: bge-m3:latest
+      RAG_OLLAMA_BASE_URL: http://127.0.0.1:11434
+
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Required}
+    volumes:
+      - webui-data:/app/backend/data
+    restart: unless-stopped
+
+  searxng:
+    image: ${SEARXNG_IMAGE:-searxng/searxng:latest}
+    profiles: [search]
+    ports:
+      - "127.0.0.1:${SEARXNG_PORT:-8888}:8080"
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Required}
+    volumes:
+      - ./configs/searxng:/etc/searxng
+    restart: unless-stopped
+
+  qdrant:
+    image: ${QDRANT_IMAGE:-qdrant/qdrant:latest}
+    profiles: [knowledge]
+    ports:
+      - "127.0.0.1:${QDRANT_PORT:-6333}:6333"
+    volumes:
+      - qdrant-data:/qdrant/storage
+    restart: unless-stopped
+
+  n8n:
+    image: ${N8N_IMAGE:-docker.n8n.io/n8nio/n8n:latest}
+    profiles: [automation]
+    ports:
+      - "127.0.0.1:${N8N_PORT:-5678}:5678"
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Required}
+      GENERIC_TIMEZONE: ${TZ:-Europe/Riga}
+      TZ: ${TZ:-Europe/Riga}
+    volumes:
+      - n8n-data:/home/node/.n8n
+    restart: unless-stopped
+
+volumes:
+  webui-data:
+  qdrant-data:
+  n8n-data:

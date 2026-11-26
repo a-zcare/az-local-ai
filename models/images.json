@@ -1,0 +1,52 @@
+{
+  "models": [
+    {
+      "name": "SDXL Base",
+      "file": "sd_xl_base_1.0.safetensors",
+      "category": "checkpoints",
+      "purpose": "General image generation"
+    },
+    {
+      "name": "Juggernaut XL",
+      "file": "Juggernaut-XL_v9_RunDiffusionPhoto_v2.safetensors",
+      "category": "checkpoints",
+      "purpose": "Photorealism"
+    },
+    {
+      "name": "DreamShaper XL Turbo",
+      "file": "DreamShaperXL_Turbo_dpmppSdeKarras_half_pruned_6.safetensors",
+      "category": "checkpoints",
+      "purpose": "Fast generation"
+    },
+    {
+      "name": "Illustrious XL",
+      "file": "Illustrious-XL-v1.0.safetensors",
+      "category": "checkpoints",
+      "purpose": "Anime and illustrations"
+    },
+    {
+      "name": "CyberRealistic ZIT",
+      "file": "zit_CyberRealistic_v9-Q4_K.gguf",
+      "category": "diffusion_models",
+      "purpose": "Photorealism with GGUF"
+    },
+    {
+      "name": "RealESRGAN x4",
+      "file": "RealESRGAN_x4plus.pth",
+      "category": "upscale_models",
+      "purpose": "Image upscaling"
+    },
+    {
+      "name": "IPAdapter Face SDXL",
+      "file": "ip-adapter-plus-face_sdxl_vit-h.safetensors",
+      "category": "ipadapter",
+      "purpose": "Face reference"
+    },
+    {
+      "name": "OpenPose XL",
+      "file": "control-lora-openposeXL2-rank256.safetensors",
+      "category": "controlnet",
+      "purpose": "Pose control"
+    }
+  ]
+}

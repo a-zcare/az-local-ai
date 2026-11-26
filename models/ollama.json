@@ -1,0 +1,19 @@
+{
+  "models": [
+    {
+      "name": "qwen3.5:9b",
+      "purpose": "chat, vision, tools",
+      "profile": "standard"
+    },
+    {
+      "name": "qwen3:14b",
+      "purpose": "development",
+      "profile": "advanced"
+    },
+    {
+      "name": "bge-m3:latest",
+      "purpose": "embeddings",
+      "profile": "knowledge"
+    }
+  ]
+}

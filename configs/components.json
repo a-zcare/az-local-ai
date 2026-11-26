@@ -1,0 +1,21 @@
+{
+  "version": "0.1.0",
+  "components": [
+    {"id":"ollama","name":"Ollama","port":11434,"group":"core"},
+    {"id":"webui","name":"Open WebUI","port":3001,"group":"core"},
+    {"id":"searxng","name":"SearXNG","port":8888,"group":"search"},
+    {"id":"qdrant","name":"Qdrant","port":6333,"group":"knowledge"},
+    {"id":"n8n","name":"n8n","port":5678,"group":"automation"},
+    {"id":"comfyui","name":"ComfyUI","port":8190,"group":"images"},
+    {"id":"litellm","name":"LiteLLM","port":4000,"group":"gateway"},
+    {"id":"mcpo","name":"MCP Gateway","port":8010,"group":"tools"},
+    {"id":"whisper","name":"Whisper","group":"voice"},
+    {"id":"silero","name":"Silero TTS","group":"voice"},
+    {"id":"kokoro","name":"Kokoro TTS","group":"voice"},
+    {"id":"paddleocr","name":"PaddleOCR","group":"documents"},
+    {"id":"docling","name":"Docling","group":"documents"},
+    {"id":"playwright","name":"Playwright","group":"browser"},
+    {"id":"aider","name":"Aider","group":"developer"},
+    {"id":"continue","name":"Continue","group":"developer"}
+  ]
+}
