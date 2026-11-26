@@ -1,0 +1,34 @@
+{
+  "lite": {
+    "ram_gb": 8,
+    "docker_profiles": ["core"],
+    "components": [],
+    "ollama_models": ["qwen3:4b"]
+  },
+  "standard": {
+    "ram_gb": 16,
+    "docker_profiles": ["core", "search", "knowledge"],
+    "components": [],
+    "ollama_models": ["qwen3.5:9b", "bge-m3:latest"]
+  },
+  "developer": {
+    "ram_gb": 16,
+    "docker_profiles": ["core", "search", "knowledge"],
+    "components": ["developer", "gateway"],
+    "ollama_models": ["qwen3.5:9b", "bge-m3:latest"]
+  },
+  "creative": {
+    "ram_gb": 16,
+    "recommended_vram_gb": 8,
+    "docker_profiles": ["core", "search", "knowledge"],
+    "components": ["comfyui", "voice"],
+    "ollama_models": ["qwen3.5:9b", "bge-m3:latest"]
+  },
+  "full": {
+    "ram_gb": 32,
+    "recommended_vram_gb": 12,
+    "docker_profiles": ["core", "search", "knowledge", "automation"],
+    "components": ["developer", "gateway", "documents", "voice", "comfyui"],
+    "ollama_models": ["qwen3.5:9b", "bge-m3:latest"]
+  }
+}
