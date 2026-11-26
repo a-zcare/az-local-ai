@@ -19,6 +19,7 @@ import urllib.request
 from pathlib import Path
 
 import ollama_models
+import gpu
 
 ROOT = Path(__file__).resolve().parents[1]
 PRESETS = json.loads((ROOT / "release/components.json").read_text())
@@ -143,6 +144,7 @@ class Stack:
                 environment={"OLLAMA_HOST": f"127.0.0.1:{self.ports['ollama']}",
                              "OLLAMA_NO_CLOUD": "1"},
                 volumes=[self.mount("ollama", "/root/.ollama")])
+            self.configure_ollama(services["ollama"], self.config.get("ollama_backend", "cpu"))
         for name, path, port in (
             ("searxng", "/etc/searxng", 8080), ("qdrant", "/qdrant/storage", 6333),
             ("n8n", "/home/node/.n8n", 5678),
@@ -174,6 +176,109 @@ class Stack:
         if services:
             self.prepare_storage(services)
         write_json(self.compose_file, {"services": services})
+
+    @staticmethod
+    def configure_ollama(service, backend):
+        env = service["environment"]
+        env["OLLAMA_VULKAN"] = "0"
+        if backend == "gpu":
+            env.pop("CUDA_VISIBLE_DEVICES", None)
+            env.pop("OLLAMA_FLASH_ATTENTION", None)
+            service["gpus"] = [{"driver": "nvidia", "count": "all"}]
+        else:
+            service.pop("gpus", None)
+            env["CUDA_VISIBLE_DEVICES"] = "-1"
+            env["OLLAMA_FLASH_ATTENTION"] = "false"
+
+    def set_compute(self, mode, *, start=False):
+        if "ollama" not in self.active:
+            raise ValueError("Ollama is not installed")
+        backend, reason = gpu.resolve(mode, self.env)
+        print(f"Ollama: {mode} -> {backend} ({reason})", flush=True)
+        services = json.loads(self.compose_file.read_text())
+        before = self.compose_file.read_text()
+        old_config = self.config.copy()
+        was_running = self.running("ollama")
+        previous_backend = old_config.get("ollama_backend", "cpu")
+        self.configure_ollama(services["services"]["ollama"], backend)
+        write_json(self.compose_file, services)
+        self.config.update(ollama_mode=mode, ollama_backend=backend)
+        try:
+            self.compose("config", "--quiet")
+            if was_running or start:
+                self.start_ollama()
+                if self.model in {item["name"] for item in self.probe("ollama")["models"]}:
+                    self.verify_acceleration(self.model)
+        except (OSError, RuntimeError, subprocess.CalledProcessError):
+            write(self.compose_file, before)
+            self.config.update(old_config, ollama_mode=old_config.get("ollama_mode", "cpu"),
+                               ollama_backend=previous_backend)
+            if was_running:
+                self.start_ollama()
+            raise
+        write_json(self.base / "installation.json", self.config)
+
+    def start_ollama(self):
+        if self.config.get("ollama_mode") == "gpu" and self.config.get("ollama_backend") != "gpu":
+            raise RuntimeError("GPU mode requires a working NVIDIA runtime")
+        try:
+            self.compose("up", "-d", "--no-deps", "--pull", "missing", "ollama")
+            self.wait("ollama", timeout=120)
+        except (OSError, RuntimeError, subprocess.CalledProcessError):
+            if self.config.get("ollama_mode") != "auto" or self.config.get("ollama_backend") != "gpu":
+                raise
+            self.fallback_ollama("NVIDIA startup failed")
+
+    def fallback_ollama(self, reason):
+        print(f"{reason}. Retrying Ollama on CPU.", flush=True)
+        services = json.loads(self.compose_file.read_text())
+        self.configure_ollama(services["services"]["ollama"], "cpu")
+        write_json(self.compose_file, services)
+        self.config["ollama_backend"] = "cpu"
+        self.compose("up", "-d", "--no-deps", "--pull", "missing", "ollama")
+        self.wait("ollama", timeout=120)
+        if self.compose_file.name == "compose.json":
+            write_json(self.base / "installation.json", self.config)
+
+    def ollama_api(self, path, payload=None, timeout=10):
+        request = urllib.request.Request(self.url("ollama", path),
+                                        data=json.dumps(payload).encode() if payload is not None else None,
+                                        headers={"Content-Type": "application/json"})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        try:
+            with opener.open(request, timeout=timeout) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            detail = error.read(2048).decode(errors="replace")
+            raise RuntimeError(f"Ollama {path}: HTTP {error.code}: {detail}") from error
+
+    def verify_acceleration(self, model):
+        if self.config.get("ollama_backend") != "gpu":
+            return
+        cid = self.compose("ps", "-q", "ollama", capture_output=True, text=True).stdout.strip()
+        process = run("docker", "inspect", "--format", "{{.State.StartedAt}}", cid, env=self.env,
+                      capture_output=True, text=True).stdout.strip()
+        stamp = {"container": cid, "started": process, "model": model}
+        marker = self.base / "ollama-cuda.json"
+        if marker.is_file() and json.loads(marker.read_text()) == stamp:
+            return
+        try:
+            result = self.ollama_api("/api/generate", {
+                "model": model, "prompt": "Reply OK.", "think": False, "stream": False,
+                "keep_alive": "2m", "options": {"num_predict": 4},
+            }, timeout=180)
+            loaded = self.ollama_api("/api/ps")["models"]
+            if not result.get("done") or not result.get("eval_count") or not any(
+                item["name"] == model and item["size_vram"] > 0 for item in loaded
+            ):
+                raise RuntimeError("Inference ran without measurable VRAM use")
+        except (OSError, RuntimeError, ValueError) as error:
+            if self.config.get("ollama_mode") != "auto":
+                raise RuntimeError(f"NVIDIA inference validation failed: {error}") from error
+            self.fallback_ollama(f"NVIDIA inference validation failed: {error}")
+            return
+        write_json(marker, stamp)
+        print(f"NVIDIA inference and VRAM use verified for {model}", flush=True)
 
     def mount(self, name, target):
         return {"type": "bind", "source": str(self.base / "storage" / name), "target": target}
@@ -280,7 +385,8 @@ class Stack:
             cmd = [str(base / "bin/mcpo"), "--host", "127.0.0.1", "--port",
                    str(self.ports[name]), "--api-key", self.config["keys"][name], "--config", str(path)]
         else:
-            other_env["LAC_VOICE_COMPONENTS"] = ",".join(sorted(self.selected & VOICE))
+            other_env.update(LAC_VOICE_COMPONENTS=",".join(sorted(self.selected & VOICE)),
+                             OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="2")
             cmd = [str(base / "voice-env/bin/python"), "-m", "uvicorn", "server:app",
                    "--app-dir", str(ROOT / "integrations/voice"), "--host", "127.0.0.1",
                    "--port", str(self.ports[name])]
@@ -347,7 +453,13 @@ class Stack:
                         sock.bind(("0.0.0.0", self.ports[name]))
                     except OSError as error:
                         raise RuntimeError(f"{name} port {self.ports[name]} is occupied") from error
-            if name in CONTAINERS:
+            if name == "ollama":
+                self.start_ollama()
+                if self.config.get("ollama_backend") == "gpu" and self.model in {
+                    item["name"] for item in self.probe("ollama")["models"]
+                }:
+                    self.verify_acceleration(self.model)
+            elif name in CONTAINERS:
                 self.compose("up", "-d", "--no-deps", "--pull", "missing", name)
             else:
                 self.native(name)
@@ -400,6 +512,8 @@ class Stack:
             print(f"Already installed: {name}")
         if verify:
             ollama_models.verify(root, name)
+        if name == self.model:
+            self.verify_acceleration(name)
 
     def visual_models(self, name, source):
         if "comfyui" not in self.selected:
@@ -448,16 +562,26 @@ class Stack:
             temp.unlink()
             print(f"Imported: {dst.name}")
 
-    def prepare_client(self, name):
+    def teacher_project(self):
+        project = self.base / "AI-TEACHER"
+        if "ai-teacher" not in self.selected or not (project / "AGENTS.md").is_file():
+            raise ValueError("Install or repair the AI Teacher checkout first")
+        if not any((project / ".agents/skills").glob("*/SKILL.md")):
+            raise ValueError("AI Teacher project skills are missing")
+        return project
+
+    def prepare_client(self, name, teacher=False):
+        if teacher:
+            print(f"AI Teacher project: {self.teacher_project()}", flush=True)
         if name not in self.selected:
             raise ValueError(f"Component is not installed: {name}")
         if name != "codex-gpt":
             self.models(self.model)
 
-    def launch(self, name, directory, full_access):
+    def launch(self, name, directory, full_access, teacher=False):
         if name not in self.selected:
             raise ValueError(f"Component is not installed: {name}")
-        cwd = Path(directory or self.base / "workspace").expanduser().resolve(strict=True)
+        cwd = Path(self.teacher_project() if teacher else directory or self.base / "workspace").expanduser().resolve(strict=True)
         if not cwd.is_dir():
             raise ValueError("Select a working directory")
         env = self.env.copy()
@@ -584,6 +708,7 @@ def configure(base, args):
     chosen = selection(args.profile, custom if args.components is not None else None)
     if args.dry_run:
         print(json.dumps({"components": sorted(chosen), "model": model_for(args.ram, args.vram),
+                          "compute": getattr(args, "compute", "auto"),
                           "data": str(base), "proposed_ports": allocate(args.reserved)}, indent=2))
         return
     current = base / "installation.json"
@@ -609,6 +734,11 @@ def configure(base, args):
     stack.compose_file = base / "pending-compose.json"
     print("Install selected components", flush=True)
     stack.install_tools(args.teacher_source, args.teacher_archive)
+    if "ollama" in chosen:
+        mode = getattr(args, "compute", "auto")
+        backend, reason = gpu.resolve(mode, stack.env)
+        config.update(ollama_mode=mode, ollama_backend=backend)
+        print(f"Ollama: {mode} -> {backend} ({reason})", flush=True)
     stack.setup()
     if stack.active & CONTAINERS:
         version = run("docker", "info", "--format", "{{.ServerVersion}}", env=stack.env,
@@ -629,6 +759,7 @@ def configure(base, args):
             if not was_running:
                 stack.compose("stop", "ollama")
     stack.compose_file.replace(published_compose)
+    write_json(pending, config)
     pending.replace(current)
     write_json(base / "ready.json", {"components": sorted(chosen), "ports": config["ports"],
                                     "model": config["model"], "data": str(base)})
@@ -646,18 +777,22 @@ def main():
     install.add_argument("--ram", type=int, default=8)
     install.add_argument("--vram", type=int, default=0)
     install.add_argument("--reserved", default="", type=lambda value: [int(p) for p in value.split(",") if p])
+    install.add_argument("--compute", choices=gpu.MODES, default="auto")
     install.add_argument("--teacher-source")
     install.add_argument("--teacher-archive")
     install.add_argument("--dry-run", action="store_true")
-    for name in ("start", "stop", "status", "logs", "models", "launch", "prepare", "uninstall", "video"):
+    for name in ("start", "stop", "status", "logs", "models", "launch", "prepare", "uninstall", "video", "compute"):
         action = sub.add_parser(name)
         if name == "start":
             action.add_argument("names", nargs="+")
         elif name in {"launch", "prepare"}:
             action.add_argument("name", choices=("codex-gpt", "codex-qwen", "aider", "continue"))
+            action.add_argument("--teacher", action="store_true")
             if name == "launch":
                 action.add_argument("--directory")
                 action.add_argument("--full-access", action="store_true")
+        elif name == "compute":
+            action.add_argument("mode", choices=gpu.MODES)
         elif name == "video":
             action.add_argument("prompt")
         elif name == "models":
@@ -670,7 +805,7 @@ def main():
         return configure(base, args)
     if args.action == "launch":
         stack = Stack(base, json.loads((base / "installation.json").read_text()), args.host_free)
-        return stack.launch(args.name, args.directory, args.full_access)
+        return stack.launch(args.name, args.directory, args.full_access, args.teacher)
     with (base / "control.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         if args.action == "install":
@@ -684,13 +819,15 @@ def main():
                        else stack.url(name, ENDPOINTS[name][2]))
                 for name in names
             }))
+        elif args.action == "compute":
+            stack.set_compute(args.mode)
         elif args.action == "video":
             stack.start(["comfyui"])
             run(sys.executable, str(ROOT / "scripts/generate-video.py"), "--url",
                 stack.url("comfyui"), "--install", "--", args.prompt)
             print(json.dumps({"comfyui": stack.url("comfyui", "/")}))
         elif args.action == "prepare":
-            stack.prepare_client(args.name)
+            stack.prepare_client(args.name, args.teacher)
         elif args.action == "models":
             print(stack.models(args.model, args.source, verify=True) or "")
         elif args.action in {"stop", "uninstall"}:
@@ -703,6 +840,9 @@ def main():
             for name in sorted(stack.active - CONTAINERS):
                 run("journalctl", "--user", "-u", stack.unit(name), "-n", "35", "--no-pager")
         elif args.action == "status":
+            if "ollama" in stack.active:
+                print(f"Ollama configuration: {stack.config.get('ollama_mode', 'cpu')} / "
+                      f"{stack.config.get('ollama_backend', 'cpu')}")
             for name in sorted(stack.active):
                 try:
                     if not stack.running(name):

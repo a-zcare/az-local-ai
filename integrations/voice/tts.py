@@ -37,7 +37,7 @@ else:
     import soundfile as sf
     from kokoro import KPipeline
 
-    pipeline = KPipeline(lang_code="a")
+    pipeline = KPipeline(lang_code="a", repo_id="hexgrad/Kokoro-82M")
 
     chunks = [
         audio

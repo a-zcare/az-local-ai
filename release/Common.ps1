@@ -17,7 +17,7 @@ function Join-Arguments([string[]]$Values) {
     ($Values | ForEach-Object { Quote-Argument $_ }) -join ' '
 }
 
-function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$AllowFailure) {
+function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$AllowFailure, [int]$TimeoutSeconds = 0) {
     $info = New-Object Diagnostics.ProcessStartInfo
     $info.FileName = $File
     $info.Arguments = Join-Arguments $Arguments
@@ -31,6 +31,11 @@ function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$AllowFailur
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
+        if ($TimeoutSeconds -gt 0 -and !$process.WaitForExit($TimeoutSeconds * 1000)) {
+            $process.Kill()
+            if (!$AllowFailure) { throw "$File timed out." }
+            return [pscustomobject]@{ Code = 124; Output = ''; Error = 'Process timed out.' }
+        }
         $process.WaitForExit()
         $out = $stdout.GetAwaiter().GetResult().Replace([string][char]0, '')
         $err = $stderr.GetAwaiter().GetResult().Replace([string][char]0, '')
@@ -41,8 +46,40 @@ function Invoke-Native([string]$File, [string[]]$Arguments, [switch]$AllowFailur
     } finally { $process.Dispose() }
 }
 
-function Invoke-Wsl([string[]]$Arguments, [switch]$AllowFailure) {
-    Invoke-Native 'wsl.exe' (@('-d', $script:Distro) + $Arguments) -AllowFailure:$AllowFailure
+function Test-WslTransportError($Result) {
+    $Result.Code -eq 124 -or ("$($Result.Output) $($Result.Error)" -match
+        '(?i)UtilAcceptVsock.*accept4 failed 110|HCS_E_CONNECTION_TIMEOUT|Wsl/(?:Service|Interop)/.*(?:TIMEOUT|0x800705b4)')
+}
+
+function Invoke-WslTransport([string[]]$Arguments, [switch]$AllowFailure,
+                             [int]$Attempts = 3, [int]$TimeoutSeconds = 45) {
+    for ($i = 1; $i -le $Attempts; $i++) {
+        $r = Invoke-Native 'wsl.exe' $Arguments -AllowFailure -TimeoutSeconds $TimeoutSeconds
+        $transport = $r.Code -ne 0 -and (Test-WslTransportError $r)
+        if (!$transport) { break }
+        if ($i -lt $Attempts) {
+            [Console]::Error.WriteLine("WSL transport attempt $i/$Attempts failed: $($r.Error)")
+            Start-Sleep -Seconds (2 * $i)
+        }
+    }
+    if ($transport) {
+        throw "WSL transport failed after $Attempts attempt(s). Resume from Windows after WSL responds. Installer checkpoints are retained. $($r.Error)"
+    }
+    if (!$AllowFailure -and $r.Code -ne 0) {
+        throw "WSL command exited with $($r.Code). $($r.Output) $($r.Error)"
+    }
+    $r
+}
+
+function Invoke-Wsl([string[]]$Arguments, [switch]$AllowFailure,
+                    [int]$Attempts = 3, [int]$TimeoutSeconds = 45) {
+    $options = @{ Arguments = @('-d', $script:Distro) + $Arguments; AllowFailure = $AllowFailure
+                  Attempts = $Attempts; TimeoutSeconds = $TimeoutSeconds }
+    Invoke-WslTransport @options
+}
+
+function ConvertTo-WorkerPayload($Value) {
+    [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Value -Compress)))
 }
 
 function Get-LinuxPath([string]$Path) {
@@ -53,10 +90,18 @@ function Get-HostInfo {
     $os = Get-CimInstance Win32_OperatingSystem
     $system = Get-CimInstance Win32_ComputerSystem
     $processors = @(Get-CimInstance Win32_Processor)
-    $gpu = @(Get-CimInstance Win32_VideoController | ForEach-Object { $_.Name })
+    $adapters = @(Get-CimInstance Win32_VideoController)
+    $gpu = @($adapters | ForEach-Object { $_.Name })
+    $vendors = @($adapters | ForEach-Object {
+        switch -Regex ($_.PNPDeviceID) {
+            'VEN_10DE' { 'NVIDIA CUDA candidate' }
+            'VEN_1002' { 'AMD detected (CPU in this package)' }
+            'VEN_8086' { 'Intel detected (CPU in this package)' }
+        }
+    } | Select-Object -Unique)
     $vram = 0
     if (Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue) {
-        $query = Invoke-Native 'nvidia-smi.exe' @('--query-gpu=memory.total','--format=csv,noheader,nounits') -AllowFailure
+        $query = Invoke-Native 'nvidia-smi.exe' @('--query-gpu=memory.total','--format=csv,noheader,nounits') -AllowFailure -TimeoutSeconds 12
         foreach ($line in ($query.Output -split '\r?\n')) {
             if ($line -match '^\s*(\d+)\s*$') { $vram = [Math]::Max($vram, [int]$Matches[1]) }
         }
@@ -66,6 +111,7 @@ function Get-HostInfo {
         Ram = [int][Math]::Floor($system.TotalPhysicalMemory / 1GB)
         Virtual = [bool]($system.HypervisorPresent -or ($processors | Where-Object VirtualizationFirmwareEnabled))
         Vram = [int][Math]::Round($vram / 1024, 0)
+        GpuSupport = $vendors -join ' / '
         Gpu = $gpu -join ', '
         Arch = [string](Get-ItemPropertyValue 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment' PROCESSOR_ARCHITECTURE)
     }
@@ -170,7 +216,8 @@ function Write-ContinueConfig($Settings) {
 function Test-ReleaseManifest([string]$PackageRoot) {
     $path = Join-Path $PackageRoot 'release-manifest.json'
     $manifest = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($manifest.version -ne 'v0.1.0-alpha' -or !$manifest.files) { throw 'Unexpected release manifest' }
+    if ($manifest.version -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?$' -or
+        $manifest.commit -notmatch '^[a-f0-9]{40}$' -or !$manifest.files) { throw 'Unexpected release manifest' }
     foreach ($entry in $manifest.files.PSObject.Properties) {
         if ($entry.Name -notmatch '^[A-Za-z0-9_.\-/]+$' -or $entry.Name -match '(^|/)\.\.?(/|$)') {
             throw 'Unsafe release manifest path'
@@ -181,4 +228,17 @@ function Test-ReleaseManifest([string]$PackageRoot) {
         }
     }
     $manifest
+}
+
+function New-LauncherShortcut([string]$Project, [string]$Folder) {
+    [void][IO.Directory]::CreateDirectory($Folder)
+    $link = Join-Path $Folder 'Local AI Center Alpha.lnk'
+    if (Test-Path -LiteralPath $link) { return $link }
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($link)
+    $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
+    $shortcut.Arguments = Join-Arguments @("$Project\release\run-hidden.vbs", "$Project\launcher\windows\launcher.ps1")
+    $shortcut.WorkingDirectory = $Project
+    $shortcut.Save()
+    $link
 }

@@ -31,10 +31,20 @@ if (!$UiTest -and !(Test-Path -LiteralPath $settingsPath)) {
 }
 $settings = if ($UiTest) {
     [pscustomobject]@{ Installed = [pscustomobject]@{
-        components = @('ollama','open-webui','comfyui','codex-qwen')
+        components = @(Get-ProfileComponents ((Get-Content "$root\release\components.json" -Raw) | ConvertFrom-Json) 'full' |
+            Where-Object { $_ -ne 'codex-gpt' }) + 'codex-gpt' + 'ai-teacher'
         model = 'qwen3:1.7b'; ports = [pscustomobject]@{ 'open-webui' = 1; 'comfyui' = 1; 'ollama' = 1 }
     } }
 } else { Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+if (!$UiTest -and $settings.ActiveApp -and $settings.ActiveApp -ne $root) {
+    $active = Join-Path $settings.ActiveApp 'launcher\windows\launcher.ps1'
+    if (Test-Path -LiteralPath $active -PathType Leaf) {
+        Start-Process $script:PowerShell -WindowStyle Hidden -ArgumentList (Join-Arguments @(
+            '-NoProfile','-STA','-ExecutionPolicy','Bypass','-File',$active))
+        return
+    }
+    [void][Windows.Forms.MessageBox]::Show('The active program is missing. Use Update to roll back.', 'Local AI Center')
+}
 $enabled = @($settings.Installed.components)
 $form = New-Object Windows.Forms.Form
 $form.Text = 'Local AI Center Alpha'
@@ -82,7 +92,16 @@ foreach ($pair in @(@('ollama','Ollama'),@('open-webui','Chat'),@('comfyui','Com
 }
 
 function Start-Action([string[]]$Command, [string]$After = '', [string]$Label = '') {
-    Start-External 'wsl.exe' (Get-StackArguments $settings $Command) $Label $After
+    $attempts = if ($Command[0] -eq 'video') { 1 } else { 3 }
+    Start-WslAction (Get-StackArguments $settings $Command) $Label $After $attempts
+}
+
+function Start-WslAction([string[]]$Arguments, [string]$Label, [string]$After = '',
+                         [int]$Attempts = 1, [string]$GpuMode = '') {
+    $options = @{ Arguments = $Arguments; Attempts = $Attempts; GpuMode = $GpuMode
+                  GpuScript = "$($settings.LinuxRoot)/release/install-gpu.sh" }
+    Start-External $script:PowerShell @('-NoProfile','-ExecutionPolicy','Bypass','-File',
+        "$root\release\wsl-worker.ps1",'-Payload',(ConvertTo-WorkerPayload $options)) $Label $After
 }
 
 function Start-External([string]$Executable, [string[]]$Arguments, [string]$Label, [string]$After = '') {
@@ -105,6 +124,7 @@ function Start-Terminal([string]$Client) {
         elseif ($settings.WorkingFolder) { Format-WslFolder $settings.WorkingFolder }
         else { "$($settings.Data)/workspace" }
     $argsList = @('launch', $Client, '--directory', $directory)
+    if ($script:teacher) { $argsList += '--teacher' }
     if ($settings.FullAccess -and $Client.StartsWith('codex-')) { $argsList += '--full-access' }
     $argsList = Get-StackArguments $settings $argsList
     if (($directory -notmatch ';') -and (Get-Command wt.exe -ErrorAction SilentlyContinue)) {
@@ -120,10 +140,28 @@ function Get-DialogFile($Dialog, [string]$Filter) {
     finally { $Dialog.Dispose() }
 }
 
+function Save-LauncherPreferences([hashtable]$Values) {
+    $lock = [Threading.Mutex]::new($false, 'Local\LocalAICenter-Alpha-Installer')
+    $held = $false
+    try {
+        try { $held = $lock.WaitOne(0) } catch [Threading.AbandonedMutexException] { $held = $true }
+        if (!$held) { throw 'Finish the current installation or update before saving settings.' }
+        $current = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        foreach ($field in $Values.Keys) {
+            $current | Add-Member -NotePropertyName $field -NotePropertyValue $Values[$field] -Force
+            $settings | Add-Member -NotePropertyName $field -NotePropertyValue $Values[$field] -Force
+        }
+        Write-JsonFile $settingsPath $current
+    } finally {
+        if ($held) { $lock.ReleaseMutex() }
+        $lock.Dispose()
+    }
+}
+
 function Show-Settings {
     $dialog = New-Object Windows.Forms.Form
     $dialog.Text = 'Settings'
-    $dialog.ClientSize = [Drawing.Size]::new(560, 145)
+    $dialog.ClientSize = [Drawing.Size]::new(560, 223)
     $dialog.StartPosition = 'CenterParent'
     $work = New-Object Windows.Forms.TextBox
     $work.SetBounds(12,15,444,28)
@@ -139,23 +177,47 @@ function Show-Settings {
     $full.Checked = [bool]$settings.FullAccess
     $full.SetBounds(12,52,530,30)
     $dialog.Controls.Add($full)
+    $computeLabel = New-Object Windows.Forms.Label
+    $computeLabel.Text = 'Ollama compute'
+    $computeLabel.SetBounds(12,99,122,26)
+    $dialog.Controls.Add($computeLabel)
+    $compute = New-Object Windows.Forms.ComboBox
+    $compute.DropDownStyle = 'DropDownList'
+    $compute.SetBounds(138,94,100,28)
+    [void]$compute.Items.AddRange(@('Auto','GPU','CPU'))
+    $compute.SelectedItem = if ($settings.Compute -in @('Auto','GPU','CPU')) { $settings.Compute } else { 'CPU' }
+    $compute.Enabled = 'ollama' -in $enabled
+    $dialog.Controls.Add($compute)
+    $feedLabel = New-Object Windows.Forms.Label
+    $feedLabel.Text = 'HTTPS release feed'
+    $feedLabel.SetBounds(12,137,126,26)
+    $dialog.Controls.Add($feedLabel)
+    $feed = New-Object Windows.Forms.TextBox
+    $feed.Text = $settings.UpdateFeed
+    $feed.SetBounds(138,133,411,28)
+    $dialog.Controls.Add($feed)
     $save = New-Object Windows.Forms.Button
     $save.Text = 'Save'
-    $save.SetBounds(12,97,85,30)
+    $save.SetBounds(12,179,85,30)
     $save.Add_Click({
         if ($full.Checked -and !$settings.FullAccess) {
             $warning = 'Codex commands can access every file available to the Linux user, including mounted Windows files, and can change system state. Enable full access?'
             if ([Windows.Forms.MessageBox]::Show($dialog,$warning,'Full access','YesNo','Warning') -ne 'Yes') { return }
         }
-        $settings | Add-Member -NotePropertyName WorkingFolder -NotePropertyValue $work.Text.Trim() -Force
-        $settings | Add-Member -NotePropertyName FullAccess -NotePropertyValue $full.Checked -Force
-        Write-JsonFile $settingsPath $settings
+        try { Save-LauncherPreferences @{ WorkingFolder = $work.Text.Trim(); FullAccess = $full.Checked
+                                        UpdateFeed = $feed.Text.Trim() } }
+        catch { [void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Settings'); return }
+        if ($compute.Enabled -and $compute.SelectedItem -ne $settings.Compute) {
+            $script:pendingCompute = $compute.SelectedItem
+            $mode = $compute.SelectedItem.ToLowerInvariant()
+            Start-WslAction (Get-StackArguments $settings @('compute',$mode)) 'Ollama compute' 'compute' 3 $mode
+        }
         $dialog.Close()
     })
     $dialog.Controls.Add($save)
     $remove = New-Object Windows.Forms.Button
     $remove.Text = 'Remove runtime'
-    $remove.SetBounds(407,97,142,30)
+    $remove.SetBounds(407,179,142,30)
     $remove.Add_Click({
         $message = 'Remove the local stack containers and its shortcut? Models and data will be retained.'
         if ([Windows.Forms.MessageBox]::Show($dialog,$message,'Remove runtime','YesNo','Warning') -ne 'Yes') { return }
@@ -261,6 +323,67 @@ function Show-Video {
     $dialog.Dispose()
 }
 
+function Start-Update([string]$Mode, [string[]]$Extra = @()) {
+    $callback = if ($Mode -eq 'Check') { 'update-check' } else { 'update-done' }
+    Start-External $script:PowerShell (@('-NoProfile','-ExecutionPolicy','Bypass','-File',
+        "$root\release\update-worker.ps1",'-Action',$Mode) + $Extra) 'Release update' $callback
+}
+
+function Show-Update {
+    $dialog = New-Object Windows.Forms.Form
+    $dialog.Text = 'Release update'
+    $dialog.ClientSize = [Drawing.Size]::new(500,85)
+    $dialog.StartPosition = 'CenterParent'
+    $x = 12
+    foreach ($action in @('Check','Local','Rollback')) {
+        $button = New-Object Windows.Forms.Button
+        $button.Tag = $action
+        $button.Text = switch ($action) { 'Check' { 'Check HTTPS feed' }; 'Local' { 'Use verified ZIP' }; default { 'Roll back' } }
+        $button.SetBounds($x,22,151,39)
+        $button.Add_Click({
+            param($sender, $eventArgs)
+            try {
+                switch ($sender.Tag) {
+                    'Local' {
+                        $archive = Get-DialogFile (New-Object Windows.Forms.OpenFileDialog) 'Release ZIP|*.zip'
+                        if (!$archive) { return }
+                        Start-Update Local @('-Archive',$archive)
+                    }
+                    'Rollback' {
+                        if ([Windows.Forms.MessageBox]::Show($dialog,'Switch to the previous verified program version?',
+                            'Roll back','YesNo','Question') -ne 'Yes') { return }
+                        Start-Update Rollback
+                    }
+                    default { Start-Update Check }
+                }
+                $dialog.Close()
+            } catch { [void][Windows.Forms.MessageBox]::Show($dialog,$_.Exception.Message,'Release update') }
+        })
+        $dialog.Controls.Add($button)
+        $x += 163
+    }
+    [void]$dialog.ShowDialog($form)
+    $dialog.Dispose()
+}
+
+function Show-Snapshot([string]$Label) {
+    $choice = [Windows.Forms.MessageBox]::Show($form,
+        'Yes creates a private backup. No restores a verified backup. Both stop this stack.',
+        'Backup / Restore', 'YesNoCancel')
+    if ($choice -eq 'Cancel') { return }
+    $verb = if ($choice -eq 'Yes') { 'backup' } else { 'restore' }
+    $picker = if ($verb -eq 'backup') { New-Object Windows.Forms.SaveFileDialog }
+        else { New-Object Windows.Forms.OpenFileDialog }
+    $file = Get-DialogFile $picker 'Local AI snapshot|*.tar.gz'
+    if ($file) {
+        if ($verb -eq 'restore' -and [Windows.Forms.MessageBox]::Show($form,
+            'Replace this stack data with the selected backup?', 'Restore', 'YesNo','Warning') -ne 'Yes') { return }
+        $linuxFile = Format-WslFolder $file
+        Start-WslAction @('-d',$script:Distro,'-u','root','--exec','python3',
+            "$($settings.LinuxRoot)/release/snapshot.py",$verb,$settings.Data,$linuxFile) $Label
+    }
+}
+
 function Invoke-Action([string]$Action, [string]$Label) {
     if ($script:worker) { throw 'Wait for the current operation to finish.' }
     $script:teacher = $false
@@ -270,7 +393,8 @@ function Invoke-Action([string]$Action, [string]$Label) {
         }
         'ai-teacher' {
             $script:teacher = $true
-            if ($enabled -contains 'codex-gpt' -and $enabled -contains 'codex-qwen') {
+            if ($UiTest) { $client = 'codex-qwen' }
+            elseif ($enabled -contains 'codex-gpt' -and $enabled -contains 'codex-qwen') {
                 $provider = [Windows.Forms.MessageBox]::Show($form, 'Use local Qwen? Choose No for Codex GPT.',
                     'AI Teacher provider', 'YesNoCancel')
                 if ($provider -eq 'Cancel') { return }
@@ -279,40 +403,14 @@ function Invoke-Action([string]$Action, [string]$Label) {
                 $client = @('codex-qwen','codex-gpt') | Where-Object { $_ -in $enabled } | Select-Object -First 1
             }
             if (!$client) { throw 'Install either Codex mode to use AI Teacher.' }
-            Start-Action @('prepare',$client) $client $Label
+            Start-Action @('prepare',$client,'--teacher') $client $Label
         }
         'settings' { Show-Settings }
         'guide' { Invoke-Item -LiteralPath "$root\INSTALL.md" }
         'models' { Show-ModelManager }
         'video' { Show-Video }
-        'update' {
-            $entry = Get-DialogFile (New-Object Windows.Forms.OpenFileDialog) 'Extracted installer|Install-LocalAI.cmd'
-            if ($entry) {
-                $installer = Join-Path (Split-Path $entry) 'release\Install-LocalAI.ps1'
-                if (!(Test-Path -LiteralPath $installer) -or (Split-Path $entry) -eq $root) {
-                    throw 'Select a verified release extracted to a different folder.'
-                }
-                Start-Process "$env:WINDIR\System32\wscript.exe" -ArgumentList (Join-Arguments @(
-                    "$root\release\run-hidden.vbs",$installer))
-            }
-        }
-        'snapshot' {
-            $choice = [Windows.Forms.MessageBox]::Show($form,
-                'Yes creates a private backup. No restores a verified backup. Both stop this stack.',
-                'Backup / Restore', 'YesNoCancel')
-            if ($choice -eq 'Cancel') { return }
-            $verb = if ($choice -eq 'Yes') { 'backup' } else { 'restore' }
-            $picker = if ($verb -eq 'backup') { New-Object Windows.Forms.SaveFileDialog }
-                else { New-Object Windows.Forms.OpenFileDialog }
-            $file = Get-DialogFile $picker 'Local AI snapshot|*.tar.gz'
-            if ($file) {
-                if ($verb -eq 'restore' -and [Windows.Forms.MessageBox]::Show($form,
-                    'Replace this stack data with the selected backup?', 'Restore', 'YesNo','Warning') -ne 'Yes') { return }
-                $linuxFile = Format-WslFolder $file
-                Start-External 'wsl.exe' @('-d',$script:Distro,'-u','root','--exec','python3',
-                    "$($settings.LinuxRoot)/release/snapshot.py",$verb,$settings.Data,$linuxFile) $Label
-            }
-        }
+        'update' { Show-Update }
+        'snapshot' { Show-Snapshot $Label }
         { $_ -in @('stop','status','logs') } { Start-Action @($Action) '' $Label }
         default {
             $target = if ($Action -eq 'video') { 'comfyui' } else { $Action }
@@ -350,12 +448,33 @@ $timer.Add_Tick({
                 Start-Process $url
             }
             'continue' { Start-Continue }
+            'update-check' {
+                $release = (Get-Content -LiteralPath "$log.out" -Tail 1) | ConvertFrom-Json
+                if ($release.Available) {
+                    $message = "Installed: $($release.Current). Available: $($release.Candidate). Download and activate?"
+                    if ([Windows.Forms.MessageBox]::Show($form,$message,'Release update','YesNo','Question') -eq 'Yes') {
+                        Start-Update Download @('-ExpectedCommit',$release.Commit,'-ExpectedDigest',$release.Digest)
+                    }
+                } else {
+                    $output.AppendText([Environment]::NewLine + 'No newer compatible release.')
+                }
+            }
+            'update-done' {
+                $state.Text = 'Program version changed | reopening launcher'
+                $loader = Join-Path $settings.Project 'release\run-hidden.vbs'
+                $entry = Join-Path $settings.Project 'launcher\windows\launcher.ps1'
+                Start-Process "$env:WINDIR\System32\wscript.exe" -ArgumentList (Join-Arguments @($loader,$entry))
+                $form.Close()
+            }
+            'compute' {
+                Save-LauncherPreferences @{ Compute = $script:pendingCompute }
+            }
             'removed' {
                 $link = Join-Path $settings.Shortcuts 'Local AI Center Alpha.lnk'
                 if (Test-Path -LiteralPath $link) {
                     $shell = New-Object -ComObject WScript.Shell
                     $shortcut = $shell.CreateShortcut($link)
-                    $expected = Join-Arguments @("$root\release\run-hidden.vbs", "$root\launcher\windows\launcher.ps1")
+                    $expected = Join-Arguments @("$($settings.Project)\release\run-hidden.vbs", "$($settings.Project)\launcher\windows\launcher.ps1")
                     if ($shortcut.Arguments -eq $expected -and $shortcut.TargetPath -eq "$env:WINDIR\System32\wscript.exe") {
                         Remove-Item -LiteralPath $link
                     }
@@ -414,8 +533,39 @@ $indicator.Add_Tick({
 })
 if ($UiTest) {
     if ($i -ne 24 -or $form.Controls.Count -lt 28) { throw 'Launcher layout incomplete' }
-    $form.CreateControl()
-    'Launcher WinForms controls initialized.'
+    function Start-Action([string[]]$Command, [string]$After, [string]$Label) {
+        $script:routed = ($Command -join ' ')
+    }
+    function Show-Settings { $script:routed = 'settings' }
+    function Show-ModelManager { $script:routed = 'models' }
+    function Show-Video { $script:routed = 'video' }
+    function Show-Update { $script:routed = 'update' }
+    function Show-Snapshot { $script:routed = 'snapshot' }
+    function Invoke-Item { $script:routed = 'guide' }
+    $expected = [ordered]@{
+        'Start AI' = 'start open-webui'; 'Start All' = 'start all'; 'Stop All' = 'stop'
+        'AI Chat' = 'start open-webui'; 'Image Studio' = 'start comfyui'; 'Video Studio' = 'video'
+        'Voice Studio' = 'start voice'; 'Codex GPT' = 'prepare codex-gpt'; 'Codex Qwen' = 'prepare codex-qwen'
+        'AI Teacher' = 'prepare codex-qwen --teacher'; 'Aider' = 'prepare aider'; 'Continue / VS Code' = 'prepare continue'
+        'n8n' = 'start n8n'; 'SearXNG' = 'start searxng'; 'Qdrant' = 'start qdrant'
+        'MCP' = 'start mcp'; 'LiteLLM' = 'start litellm'; 'Model Manager' = 'models'
+        'Status' = 'status'; 'Logs' = 'logs'; 'AI Guide' = 'guide'
+        'Settings' = 'settings'; 'Update' = 'update'; 'Backup / Restore' = 'snapshot'
+    }
+    $script:routingFailures = @()
+    $form.Add_Shown({
+        try {
+            foreach ($label in $expected.Keys) {
+                $button = $form.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and $_.Text -eq $label }
+                $script:routed = $null
+                if ($button) { $button.PerformClick() }
+                if ($script:routed -ne $expected[$label]) { $script:routingFailures += $label }
+            }
+        } finally { $form.Close() }
+    })
+    [void]$form.ShowDialog()
+    if ($script:routingFailures.Count) { throw "Launcher routing failed: $($script:routingFailures -join ', ')" }
+    'PASS all 24 WinForms button events (external operations stubbed).'
 } else {
     $indicator.Start()
     [void]$form.ShowDialog()

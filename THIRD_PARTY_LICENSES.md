@@ -14,3 +14,15 @@ Components and model weights are fetched from their publishers at installation o
 | Codex / Aider / Continue / Playwright | [Codex](https://github.com/openai/codex/blob/main/LICENSE), [Aider](https://github.com/Aider-AI/aider/blob/main/LICENSE.txt), [Continue](https://github.com/continuedev/continue/blob/main/LICENSE), [Playwright](https://github.com/microsoft/playwright-python/blob/main/LICENSE) |
 | LiteLLM / MCP | [LiteLLM](https://github.com/BerriAI/litellm/blob/main/LICENSE), [MCPO](https://github.com/open-webui/mcpo/blob/main/LICENSE), [MCP servers](https://github.com/modelcontextprotocol/servers/blob/main/LICENSE) |
 | Voice and documents | [Whisper](https://github.com/openai/whisper/blob/main/LICENSE), [Silero models](https://github.com/snakers4/silero-models/blob/master/LICENSE), [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M), [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR/blob/main/LICENSE), [Docling](https://github.com/docling-project/docling/blob/main/LICENSE) |
+
+| Runtime dependency | Upstream terms |
+| --- | --- |
+| Node.js and bundled npm | [Node.js](https://github.com/nodejs/node/blob/v24.15.0/LICENSE), [npm CLI](https://github.com/npm/cli/blob/latest/LICENSE) |
+| uv | [MIT](https://github.com/astral-sh/uv/blob/main/LICENSE-MIT) or [Apache 2.0](https://github.com/astral-sh/uv/blob/main/LICENSE-APACHE) |
+| NVIDIA Container Toolkit and Windows driver | [Container Toolkit](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/LICENSE), [NVIDIA software license agreements](https://www.nvidia.com/en-us/drivers/nvidia-license/) |
+| Visual Studio Code | [Microsoft product license](https://code.visualstudio.com/license) and [Marketplace terms](https://aka.ms/vsmarketplace-ToU) |
+| FastAPI, Uvicorn and multipart parser | [FastAPI](https://github.com/fastapi/fastapi/blob/master/LICENSE), [Uvicorn](https://github.com/Kludex/uvicorn/blob/master/LICENSE.md), [python-multipart](https://github.com/Kludex/python-multipart/blob/master/LICENSE.txt) |
+| spaCy English pipeline 3.8.0 | [Official model release](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0), [spaCy license](https://github.com/explosion/spaCy/blob/master/LICENSE) |
+| FFmpeg and eSpeak NG | [FFmpeg legal](https://ffmpeg.org/legal.html), [eSpeak NG](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING) |
+
+AI Teacher is optional. Its authorized checkout supplies its own MIT license and upstream notices. This ZIP excludes the checkout, NVIDIA binaries, container images, model weights and dependency environments.

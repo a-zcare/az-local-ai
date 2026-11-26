@@ -9,9 +9,8 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "v0.1.0-alpha"
 DOCUMENTS = {"README.md", "README.ru.md", "INSTALL.md", "TROUBLESHOOTING.md",
-             "SECURITY.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_LICENSES.md"}
+             "SECURITY.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "RELEASE_READINESS.md"}
 ROOT_FILES = DOCUMENTS | {"Install-LocalAI.cmd", "install.sh", "compose.yaml", ".env.example"}
 PREFIXES = {"release", "installer", "configs", "integrations", "launcher", "models", "scripts", "workflows"}
 SUFFIXES = {".ps1", ".py", ".sh", ".vbs", ".json", ".yaml", ".yml", ".txt", ".html"}
@@ -86,10 +85,14 @@ def main():
         return
     if missing := ROOT_FILES - content.keys():
         raise ValueError(f"Missing release files: {sorted(missing)}")
-    manifest = {"version": VERSION, "commit": revision,
+    metadata = json.loads(content["release/metadata.json"])
+    version = metadata["version"]
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?", version):
+        raise ValueError("Unsupported release version")
+    manifest = {**metadata, "commit": revision,
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in sorted(content.items())}}
     args.output.mkdir(parents=True, exist_ok=True)
-    output = args.output / f"Local-AI-Center-{VERSION}-Windows-WSL2.zip"
+    output = args.output / f"Local-AI-Center-{version}-Windows-WSL2.zip"
     with zipfile.ZipFile(output, "w") as archive:
         for path, data in sorted(content.items()):
             add(archive, path, data)
@@ -97,8 +100,11 @@ def main():
     with zipfile.ZipFile(output) as archive:
         if archive.testzip() is not None or set(archive.namelist()) != content.keys() | {"release-manifest.json"}:
             raise RuntimeError("Invalid release archive")
-    output.with_name(output.name + ".sha256").write_text(
-        f"{hashlib.sha256(output.read_bytes()).hexdigest()}  {output.name}\n", encoding="ascii")
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    output.with_name(output.name + ".sha256").write_text(f"{digest}  {output.name}\n", encoding="ascii")
+    (args.output / "release-feed.json").write_text(json.dumps(
+        {**metadata, "commit": revision, "asset": output.name, "sha256": digest}, indent=2
+    ) + "\n", encoding="ascii")
     print(output)
 
 

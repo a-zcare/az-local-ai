@@ -8,9 +8,13 @@
 
 Codex GPT opens an interactive terminal and prompts for official sign-in on its first launch. Codex Qwen pulls its model through Ollama if required. Choose a project in **Settings**. The **AI Teacher** button can open the installed toolkit with either configured Codex mode. To install from an authorized local Git checkout, select the clone during setup. The installer copies committed files. Check the selected commit for private files before choosing it.
 
+## Ollama compute
+
+Choose **Auto**, **GPU** or **CPU** during setup or in Launcher Settings. Auto installs the NVIDIA Container Toolkit in the dedicated Ubuntu distribution when a compatible NVIDIA device is available. If GPU startup or the first inference fails, Auto checks CPU startup. GPU mode requires NVIDIA CUDA and reports an error instead of running on CPU. The Status button shows the requested and effective modes. Set Auto again after repairing a device if you previously fell back to CPU. NVIDIA's Windows driver supplies CUDA to WSL. AMD and Intel adapters use CPU inference in this build.
+
 ## Apps and models
 
-- **Model Manager** lists the installed Ollama models, downloads or verifies SDXL and experimental Wan 2.1, and imports verified models from Ollama or ComfyUI model stores. Qwen and BGE-M3 use Ollama's registry. Check each model's license before using it. Ollama runs on CPU in this alpha.
+- **Model Manager** lists the installed Ollama models, downloads or verifies SDXL and experimental Wan 2.1, and imports verified models from Ollama or ComfyUI model stores. Qwen and BGE-M3 use Ollama's registry. Check each model's license before using it.
 - **Image Studio** opens ComfyUI. **Video Studio** submits a prompt to the bundled Wan workflow and opens ComfyUI to show the queue. Download the Wan model pack before submitting a prompt. For scripted generation, pass the allocated ComfyUI origin to `scripts/generate-video.py --url`.
 - **Voice Studio** provides local speech synthesis and audio transcription forms. Whisper downloads its base model on first use. Silero and Kokoro may download dependencies and model assets on first use.
 - **Continue / VS Code** uses VS Code for Windows. Setup can install the editor through winget and provisions Continue in separate editor and extension directories and points its configuration at the allocated Ollama port.
@@ -20,7 +24,7 @@ Codex GPT opens an interactive terminal and prompts for official sign-in on its 
 
 **Backup / Restore** stops the stack and copies its Compose state, configuration, workspace and included service stores. Keep the archive and its SHA256 sidecar together. It is sensitive and may contain database credentials, user files and encryption keys. Restore on the same installation with the same selected components. The prior data is retained under a `before-restore-*` directory. Ollama and ComfyUI models remain on disk and should be backed up separately. Codex sign-in state and tool environments are outside this snapshot.
 
-For a same-version repair, run a verified copy of the installer from a newly extracted archive, or use **Update** to select its entry point. Keep the configured directories. This alpha build provides no cross-version migration.
+To move from build 1 to this build or repair an installation, run a verified copy of the installer from a newly extracted archive. Keep the configured directories. The launcher can also update its program files through **Update**. Set a trusted HTTPS `release-feed.json` URL in Settings, or select a ZIP with its SHA256 sidecar. The feed and ZIP must be served from the same HTTPS directory. A newer release sequence and matching runtime schema are required. Activation preserves the previous program and switches a single settings pointer after validation. **Roll back** switches the program pointer back. Services, models and datasets keep their current state, so use a snapshot when you also need to restore data. Schema migrations require a separate installer procedure.
 
 Use **Settings → Remove runtime** to remove the stack containers and its shortcut while retaining product data. For command-line removal, run from Windows PowerShell after reading the installed product settings in `%LOCALAPPDATA%\LocalAICenter-Alpha\settings.json`:
 

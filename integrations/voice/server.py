@@ -1,4 +1,5 @@
 import os
+import logging
 import shutil
 import subprocess
 import sys
@@ -42,6 +43,16 @@ def models():
         available.append("whisper-1")
     return {"object": "list", "data": [{"id": name, "object": "model"} for name in available]}
 
+def run_backend(command, timeout):
+    try:
+        subprocess.run(command, check=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise HTTPException(504, "Voice backend timed out while processing or loading its model") from error
+    except (OSError, subprocess.CalledProcessError) as error:
+        logging.getLogger(__name__).warning("Voice backend failed: %s", type(error).__name__)
+        raise HTTPException(503, "Voice backend failed. See the service log.") from error
+
+
 @app.post("/v1/audio/speech")
 def speech(request: SpeechRequest):
     if request.response_format not in ("wav", "mp3"):
@@ -61,24 +72,21 @@ def speech(request: SpeechRequest):
     with lock, tempfile.TemporaryDirectory() as tmp:
         wav = Path(tmp) / "speech.wav"
 
-        subprocess.run([
-            sys.executable,
-            str(ROOT / "tts.py"),
-            request.input,
-            "--lang", language,
-            "--output", str(wav)
-        ], check=True, timeout=180)
+        run_backend([
+            sys.executable, str(ROOT / "tts.py"), "--lang", language,
+            "--output", str(wav), "--", request.input,
+        ], timeout=300)
 
         output = Path(tmp) / (
             "output." + request.response_format
         )
 
-        subprocess.run([
+        run_backend([
             "ffmpeg", "-y", "-loglevel", "error",
             "-i", str(wav),
             "-filter:a", f"atempo={request.speed}",
             str(output)
-        ], check=True, timeout=60)
+        ], timeout=60)
 
         return Response(
             output.read_bytes(),
@@ -109,7 +117,7 @@ def transcribe(
         source = Path(tmp) / "input.audio"
         source.write_bytes(data)
 
-        subprocess.run([
+        run_backend([
             whisper, str(source),
             "--model", "base",
             "--language", language or "ru",
@@ -117,7 +125,7 @@ def transcribe(
             "--fp16", "False",
             "--output_dir", tmp,
             "--output_format", "txt"
-        ], check=True, timeout=600)
+        ], timeout=600)
 
         return {
             "text": (Path(tmp) / "input.txt").read_text().strip()

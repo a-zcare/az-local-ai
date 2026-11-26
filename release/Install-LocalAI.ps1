@@ -2,6 +2,7 @@ param(
     [switch]$Resume,
     [switch]$DryRun,
     [switch]$UiTest,
+    [ValidateSet('Auto','GPU','CPU')][string]$Compute = 'Auto',
     [ValidateSet('lite','standard','developer','creative','full','custom')]
     [string]$Profile = 'standard'
 )
@@ -10,7 +11,9 @@ $profiles = Get-Content "$PSScriptRoot\components.json" -Raw | ConvertFrom-Json
 if ($DryRun) {
     $info = Get-HostInfo
     $drive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
-    $wsl = Invoke-Native 'wsl.exe' @('--list','--quiet') -AllowFailure
+    $wslFailure = $null
+    $wsl = try { Invoke-WslTransport @('--list','--quiet') -AllowFailure }
+        catch { $wslFailure = $_.Exception.Message; [pscustomobject]@{ Code = 124 } }
     $packageRoot = Split-Path $PSScriptRoot
     $manifest = if (Test-Path -LiteralPath (Join-Path $packageRoot 'release-manifest.json')) {
         Test-ReleaseManifest $packageRoot
@@ -20,7 +23,7 @@ if ($DryRun) {
         PackageVerified = [bool]$manifest
         PackageFiles = if ($manifest) { @($manifest.files.PSObject.Properties).Count } else { 0 }
         Components = @(Get-ProfileComponents $profiles $Profile | Sort-Object -Unique)
-        Distro = $script:Distro; WslExitCode = $wsl.Code
+        Distro = $script:Distro; WslExitCode = $wsl.Code; WslFailure = $wslFailure; Compute = $Compute
         DefaultDriveFreeGiB = [Math]::Round($drive.AvailableFreeSpace / 1GB, 1)
         WindowsReady = ($info.Arch -eq 'AMD64' -and $info.Build -ge 22000 -and $info.Virtual -and $info.Ram -ge 8)
     } | ConvertTo-Json -Depth 5
@@ -57,6 +60,15 @@ $presets.DropDownStyle = 'DropDownList'
 $presets.SetBounds(135,68,175,28)
 [void]$presets.Items.AddRange(@('Lite','Standard','Developer','Creative','Full','Custom'))
 $form.Controls.Add($presets)
+Add-Label 'Ollama compute' 336 70 125
+$computeMode = New-Object Windows.Forms.ComboBox
+$computeMode.DropDownStyle = 'DropDownList'
+$computeMode.SetBounds(465,68,100,28)
+[void]$computeMode.Items.AddRange(@('Auto','GPU','CPU'))
+$computeMode.SelectedItem = if ($saved.Compute -in @('Auto','GPU','CPU')) { $saved.Compute } else { $Compute }
+$form.Controls.Add($computeMode)
+$hint = New-Object Windows.Forms.ToolTip
+$hint.SetToolTip($computeMode, "GPU requires NVIDIA CUDA in WSL2. Auto falls back to CPU. $($info.GpuSupport)")
 $checks = New-Object Windows.Forms.CheckedListBox
 $checks.CheckOnClick = $true
 $checks.Font = [Drawing.Font]::new('Segoe UI', 9)
@@ -139,7 +151,7 @@ $timer.Interval = 700
 $script:worker = $null
 $start.Add_Click({
     try {
-        $desired = [ordered]@{ Profile = [string]$presets.SelectedItem; Components = @($checks.CheckedItems) }
+        $desired = [ordered]@{ Profile = [string]$presets.SelectedItem; Components = @($checks.CheckedItems); Compute = [string]$computeMode.SelectedItem }
         foreach ($key in $fields.Keys) { $desired[$key] = $fields[$key].Text.Trim() }
         Write-JsonFile $request $desired
         $script:worker = Start-Worker $script:PowerShell @('-NoProfile','-ExecutionPolicy','Bypass',

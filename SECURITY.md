@@ -7,3 +7,5 @@ Codex uses workspace-write sandboxing and on-request approval by default. The fu
 A localhost-bound service can still be reached by users and applications on the same computer. Keep the first Open WebUI account protected. MCP grants tool access to the selected installation's workspace. Limit that workspace to files you are willing to expose to local clients. Snapshots and logs can contain private data and should be handled accordingly.
 
 Verify release ZIP hashes before opening the installer. Report a suspected leak or security issue privately to the repository maintainer.
+
+Program updates are opt-in. A configured HTTPS feed is a trust anchor for its release ZIP digest. Redirects are refused. A local SHA256 sidecar protects integrity and should be verified against a trusted source. Update checks archive paths, file digests and the runtime schema before activating a separate program directory. This build does not impose a publisher signing key or ship a default feed.

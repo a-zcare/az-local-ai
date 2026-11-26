@@ -17,7 +17,7 @@ Download the installer ZIP and SHA256 file, verify the checksum, extract the arc
 
 AI Teacher can be added to any profile. It is a Codex skills toolkit. Select your authorized checkout when its GitHub repository requires authentication. Codex GPT uses official OpenAI sign-in. Codex Qwen uses the local Ollama Responses API in a separate Codex home.
 
-The alpha uses CPU inference for Ollama. ComfyUI can use an available WSL CUDA device. Video generation is experimental and requires the Wan model pack. The [installation guide](INSTALL.md) describes the tested scope and manual steps.
+Ollama supports Auto, GPU and CPU modes. Auto verifies NVIDIA CUDA inference in WSL2 and falls back to CPU if it fails. AMD and Intel graphics are displayed and use CPU inference in this release. ComfyUI can use an available WSL CUDA device. Video generation is experimental and requires the Wan model pack. See the [installation guide](INSTALL.md) and [release readiness report](RELEASE_READINESS.md) for the verified scope.
 
 ## Build from source
 

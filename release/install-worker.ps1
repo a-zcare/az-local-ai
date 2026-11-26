@@ -41,9 +41,12 @@ try {
         throw 'Choose an AI Teacher checkout.'
     }
     Write-Output '[2/6] WSL2 availability'
-    $version = Invoke-Native 'wsl.exe' @('--version') -AllowFailure
-    $status = Invoke-Native 'wsl.exe' @('--status') -AllowFailure
+    $registrations = @(Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss' -ErrorAction SilentlyContinue |
+        Where-Object { $_.PSChildName -match '^\{[a-f0-9-]{36}\}$' })
+    $version = Invoke-WslTransport @('--version') -AllowFailure
+    $status = Invoke-WslTransport @('--status') -AllowFailure
     if ($version.Code -ne 0 -or $status.Code -ne 0) {
+        if ($registrations.Count) { throw 'WSL already has registered distributions. Repair WSL from Windows and resume.' }
         $resume = Join-Arguments @($script:PowerShell, '-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass',
                                     '-WindowStyle', 'Hidden', '-File', "$PSScriptRoot\Install-LocalAI.ps1", '-Resume')
         if ($resume.Length -gt 260) { throw 'Move the installer to a shorter path before enabling WSL.' }
@@ -55,7 +58,10 @@ try {
         Write-Output 'Restart Windows to continue. If setup does not reopen, run Install-LocalAI.cmd again.'
         exit 10
     }
-    $listed = Invoke-Native 'wsl.exe' @('--list', '--quiet') -AllowFailure
+    $listed = Invoke-WslTransport @('--list', '--quiet') -AllowFailure
+    if ($listed.Code -ne 0 -and $registrations.Count) {
+        throw 'Cannot read WSL inventory. Resume once WSL responds.'
+    }
     $exists = $script:Distro -in @($listed.Output -split '\r?\n' | ForEach-Object { $_.Trim() })
     if (!$exists -and $vhdDrive.AvailableFreeSpace -lt ($diskRequired * 1GB)) {
         throw "At least $diskRequired GiB of free space is required on the distribution drive."
@@ -129,16 +135,21 @@ try {
     Write-Output '[5/6] Docker, runtime and selected components'
     $dockerComponents = @('ollama','open-webui','searxng','qdrant','n8n','aider','continue','litellm','codex-qwen')
     $runtime = if (@($settings.Components | Where-Object { $_ -in $dockerComponents }).Count) { 'docker' } else { 'base' }
-    $argsLinux = @('-d',$script:Distro,'-u','root','--exec','bash',"$linuxRoot/release/install-runtime.sh",$runtime,$settings.Data)
+    $argsLinux = @('-u','root','--exec','bash',"$linuxRoot/release/install-runtime.sh",$runtime,$settings.Data)
     if ($settings.Components -contains 'playwright') { $argsLinux += 'playwright' }
-    & wsl.exe @argsLinux
-    if ($LASTEXITCODE -ne 0) { throw 'Linux runtime installation failed.' }
+    (Invoke-Wsl $argsLinux -TimeoutSeconds 2400 -Attempts 1).Output
+    $mode = if ($settings.Compute) { $settings.Compute.ToLowerInvariant() } else { 'auto' }
+    if ($mode -notin @('auto','gpu','cpu')) { throw 'Invalid Ollama compute mode' }
+    $ollamaUsers = @('ollama','open-webui','aider','continue','litellm','codex-qwen')
+    if (@($settings.Components | Where-Object { $_ -in $ollamaUsers }).Count) {
+        (Invoke-Wsl @('-u','root','--exec','bash',"$linuxRoot/release/install-gpu.sh",$mode) -TimeoutSeconds 1200 -Attempts 1).Output
+    }
     $settings | Add-Member -NotePropertyName LinuxRoot -NotePropertyValue $linuxRoot -Force
     if ($settings.Components -contains 'continue') { Install-Continue }
     $ports = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() |
         ForEach-Object { $_.Port } | Sort-Object -Unique
     $command = @('install','--components',($settings.Components -join ','),'--ram',"$($hostInfo.Ram)",
-                 '--vram',"$($hostInfo.Vram)","--reserved=$($ports -join ',')")
+                 '--vram',"$($hostInfo.Vram)",'--compute',$mode,"--reserved=$($ports -join ',')")
     $teacherArchive = $null
     try {
         if ($settings.Teacher -and $settings.Components -contains 'ai-teacher') {
@@ -155,8 +166,7 @@ try {
             }
         }
         $stackArgs = Get-StackArguments $settings $command
-        & wsl.exe @stackArgs
-        if ($LASTEXITCODE -ne 0) { throw 'Component installation failed. Reopen the installer to resume.' }
+        (Invoke-WslTransport $stackArgs -TimeoutSeconds 0).Output
     } finally {
         if ($teacherArchive -and (Test-Path -LiteralPath $teacherArchive)) {
             Remove-Item -LiteralPath $teacherArchive
@@ -169,26 +179,18 @@ try {
     $preferences = Join-Path $script:StateRoot 'settings.json'
     if (Test-Path -LiteralPath $preferences) {
         $old = Get-Content -LiteralPath $preferences -Raw | ConvertFrom-Json
-        foreach ($name in @('FullAccess','WorkingFolder')) {
+        if ($old.ActiveApp) { $settings.LinuxRoot = $old.LinuxRoot }
+        foreach ($name in @('FullAccess','WorkingFolder','UpdateFeed','ActiveApp','PreviousApp','PreviousLinuxRoot')) {
             if ($old.PSObject.Properties[$name]) { $settings | Add-Member -NotePropertyName $name -NotePropertyValue $old.$name -Force }
         }
     }
     Write-JsonFile $preferences $settings
-    [void][IO.Directory]::CreateDirectory($settings.Shortcuts)
-    $link = Join-Path $settings.Shortcuts 'Local AI Center Alpha.lnk'
-    if (!(Test-Path -LiteralPath $link)) {
-        $shell = New-Object -ComObject WScript.Shell
-        $shortcut = $shell.CreateShortcut($link)
-        $shortcut.TargetPath = Join-Path $env:WINDIR 'System32\wscript.exe'
-        $shortcut.Arguments = Join-Arguments @("$destination\release\run-hidden.vbs", "$destination\launcher\windows\launcher.ps1")
-        $shortcut.WorkingDirectory = $destination
-        $shortcut.Save()
-    }
+    [void](New-LauncherShortcut $destination $settings.Shortcuts)
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\RunOnce'
     Remove-ItemProperty $key -Name 'LocalAICenterAlphaResume' -ErrorAction SilentlyContinue
     Write-Output 'Installation completed.'
 } catch {
-    [Console]::Error.WriteLine($_.Exception.Message)
+    [Console]::Error.WriteLine("$($_.Exception.Message) Open the installer again to resume.")
     exit 1
 } finally {
     if ($locked) { $mutex.ReleaseMutex() }

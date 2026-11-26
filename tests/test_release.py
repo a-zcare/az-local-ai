@@ -156,6 +156,55 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Invalid Ollama SHA256"):
                 ollama_models.verify(root, "qwen3:1.7b")
 
+    def test_compute_requires_nvidia_runtime_or_explicit_fallback(self):
+        with patch.object(stack.gpu, "nvidia_devices", return_value=[]):
+            self.assertEqual(stack.gpu.resolve("auto", {})[0], "cpu")
+            self.assertEqual(stack.gpu.resolve("cpu", {})[0], "cpu")
+            with self.assertRaisesRegex(RuntimeError, "NVIDIA CUDA"):
+                stack.gpu.resolve("gpu", {})
+        runtime = subprocess.CompletedProcess([], 0, '{"nvidia":{}}', "")
+        with patch.object(stack.gpu, "nvidia_devices", return_value=[{"name": "GPU test"}]), \
+             patch.object(stack.gpu.subprocess, "run", return_value=runtime):
+            self.assertEqual(stack.gpu.resolve("auto", {}), ("gpu", "GPU test"))
+
+    def test_cuda_inference_failure_switches_only_auto_to_cpu(self):
+        for mode in ("auto", "gpu"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                base = Path(tmp)
+                config = configuration({"ollama"})
+                config.update(ollama_mode=mode, ollama_backend="gpu")
+                instance = stack.Stack(base, config)
+                instance.setup()
+                self.assertIn("gpus", json.loads(instance.compose_file.read_text())["services"]["ollama"])
+                result = subprocess.CompletedProcess([], 0, "container-id", "")
+                with patch.object(instance, "compose", return_value=result), \
+                     patch.object(stack, "run", return_value=result), patch.object(instance, "wait"), \
+                     patch.object(instance, "ollama_api", side_effect=RuntimeError("CUDA device busy")):
+                    if mode == "gpu":
+                        with self.assertRaisesRegex(RuntimeError, "NVIDIA inference validation failed"):
+                            instance.verify_acceleration(config["model"])
+                    else:
+                        instance.verify_acceleration(config["model"])
+                        compose = json.loads(instance.compose_file.read_text())["services"]["ollama"]
+                        self.assertNotIn("gpus", compose)
+                        self.assertEqual(compose["environment"]["CUDA_VISIBLE_DEVICES"], "-1")
+                        self.assertEqual(json.loads((base / "installation.json").read_text())["ollama_backend"], "cpu")
+
+    def test_start_waits_for_dependencies_before_starting_webui(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            instance = stack.Stack(Path(tmp), configuration({"open-webui", "ollama", "qdrant", "mcp"}))
+            order = []
+            def compose(*args, **kwargs):
+                order.append(args[-1])
+            with patch.object(instance, "running", return_value=True), \
+                 patch.object(instance, "wait", side_effect=lambda name: order.append(f"ready {name}")), \
+                 patch.object(instance, "start_ollama", side_effect=lambda: order.append("ollama")), \
+                 patch.object(instance, "native", side_effect=lambda name: order.append(name)), \
+                 patch.object(instance, "compose", side_effect=compose):
+                instance.start(["open-webui"])
+            for dependency in ("ollama", "qdrant", "mcp"):
+                self.assertLess(order.index(f"ready {dependency}"), order.index("open-webui"))
+
     def test_packaging_rules(self):
         for name in (".env", "cfg/auth.json", "x/.venv/foo", "models/foo.gguf", "service.db"):
             self.assertTrue(package.forbidden(Path(name)))

@@ -51,6 +51,7 @@ jobs:
           path: |
             dist/*.zip
             dist/*.sha256
+            dist/release-feed.json
           if-no-files-found: error
 
   windows:
@@ -62,6 +63,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Parse PowerShell and check launcher routing
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/check-powershell.ps1
+      - name: WSL transport regression tests
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test-windows-release.ps1
       - name: Installer dry run
         run: |
           $output = powershell.exe -NoProfile -ExecutionPolicy Bypass -File release/Install-LocalAI.ps1 -DryRun -Profile full

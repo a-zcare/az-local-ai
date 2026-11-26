@@ -2,6 +2,11 @@
 set -euo pipefail
 [[ "$(id -u)" == 0 && "${WSL_DISTRO_NAME:-}" == LocalAI-Center-Alpha && -f /etc/local-ai-center/owned ]]
 export DEBIAN_FRONTEND=noninteractive
+exec 9>/run/local-ai-install-runtime.lock
+flock -w 60 9 || { echo 'A previous runtime provisioning process is still active. Resume later.' >&2; exit 1; }
+if [[ -n "$(dpkg --audit)" ]]; then
+    dpkg --configure -a
+fi
 packages=(python3 ca-certificates curl git ffmpeg espeak-ng)
 if [[ "$1" == docker ]]; then
     packages+=(docker.io docker-compose-v2)
