@@ -105,4 +105,3 @@ docker compose "${PROFILES[@]}" up -d
 printf "%s\n" "$PROFILE" > .install-profile
 echo "Installation completed."
 docker compose ps
-
