@@ -31,10 +31,14 @@ def snapshot_members(archive, destination):
 
 
 def snapshot(base, output):
-    if output.exists() or sidecar(output).exists():
-        raise FileExistsError(output)
+    checksum = sidecar(output)
+    if checksum.exists():
+        raise FileExistsError(checksum)
+    created_checksum = False
+    # Open exclusively before entering cleanup. A competing backup may own this path.
+    stream = output.open("xb")
     try:
-        with output.open("xb") as stream:
+        with stream:
             subprocess.run(
                 ["tar", "-czf", "-", "-C", str(base),
                  *(f"--exclude={item}" for item in EXCLUDED),
@@ -43,8 +47,12 @@ def snapshot(base, output):
             )
         with tarfile.open(output, "r:gz") as archive, tempfile.TemporaryDirectory() as destination:
             list(snapshot_members(archive, destination))
-        sidecar(output).write_text(sha256(output) + "\n")
+        with checksum.open("x") as handle:
+            created_checksum = True
+            handle.write(sha256(output) + "\n")
     except BaseException:
+        if created_checksum:
+            checksum.unlink(missing_ok=True)
         output.unlink(missing_ok=True)
         raise
 

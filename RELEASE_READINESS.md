@@ -1,49 +1,46 @@
-# Local AI Center v0.1.0-alpha · build 2
+# Local AI Center v0.1.0-alpha build 3
 
-This is a local release candidate based on build 1, commit `383ed05`. The generated ZIP, checksum and release feed identify the exact source commit. The working personal installation is outside the test scope.
+Local release candidate based on `a0ea4ea` (build 2). The installer manifest and feed record the exact build 3 commit and archive digest. Build 2 evidence is retained in `git show a0ea4ea:RELEASE_READINESS.md`.
 
-## Acceptance evidence
+## Build 3 acceptance
 
-| Area | Observed result |
-| --- | --- |
-| Windows, WSL and shortcuts | Windows PowerShell parsed the scripts and the extracted setup dry-run verified 105 manifest entries with WSL exit 0. A scratch COM shortcut launched the hidden worker through a path with spaces. Recreating it kept the existing link byte-for-byte. Clean VM, WSL enablement and reboot/resume are pending. |
-| NVIDIA | WSL detected an RTX 4060 Laptop GPU with compute capability 8.9. Direct CUDA driver initialization, primary context and stream creation succeeded. The Qwen3 1.7B CUDA model load failed with `CUDA-capable device(s) is/are busy or unavailable`. A second, isolated native Ollama run with Qwen3 0.6B and CUDA v13 generated six tokens, and `/api/ps` reported **1,062,522,060 bytes in VRAM**. |
-| Ollama CPU | An isolated Ollama 0.40.16 process generated `Hello.` with Qwen3 1.7B, a 1,024-token context and CPU acceleration settings. |
-| Codex Qwen | Codex CLI 0.172.0 returned `Hello!` through Qwen3 0.6B on the isolated native Ollama CUDA backend. The Responses request returned HTTP 200 in 36.33 seconds. The first CPU run using the bundled default Qwen3 1.7B reached the same endpoint and timed out during model loading. |
-| AI Teacher | The copied Git tree exposed **38** project skills to Codex app-server through `skills/list`, including `az-release`. |
-| MCP | Authenticated filesystem listing returned a fixture file. The same request without a token was rejected. |
-| Backup and restore | SQLite was written, backed up, modified and restored to the original value. `PRAGMA integrity_check` returned `ok`, the pre-restore database retained the later value and a model fixture remained unchanged. |
-| Launcher | All 24 WinForms button events reached the expected dispatcher target with external processes and dialogs stubbed. |
-| WSL recovery | `UtilAcceptVsock:273: accept4 failed 110` was reproduced starting Windows PowerShell from WSL. The bounded Linux QA wrapper recovered on retry, and the Windows wrapper passed injected failure, exhaustion and non-retryable error cases. These cases do not exercise Windows reboot. |
-| RAG | Ollama BGE-M3 returned 1,024-dimensional embeddings, and Qdrant returned the correct top result. The final Qwen answer timed out during model loading. Open WebUI RAG still needs a complete acceptance pass. |
-| Voice STT | A real WAV upload returned a Whisper Base transcription containing “quick brown fox”. The recognizer substituted “dumps” for “jumps” in the synthetic sample. |
-| Voice TTS | The first Kokoro run timed out. The retry exposed its attempt to install the missing spaCy English pipeline at request time. Added the official, SHA256-pinned pipeline to provisioning and mapped backend failures to HTTP 503/504. A retry with the pipeline installed returned HTTP 504 at the 300-second limit. Audio synthesis remains unverified. |
-| ComfyUI | The pinned ComfyUI revision accepted an `EmptyImage → SaveImage` job, reported success in history and returned a 388-byte PNG via `/view`. SDXL prompt-to-image generation and Wan remain unverified. |
-| Update | Windows verified ZIP extraction and transitional settings, rejected stale sequence, incompatible schema, insecure HTTP feed, wrong SHA256 and a traversal entry. Program activation and rollback restored the old program path with data retained. Running the full updater against a real hosted feed and installed WSL stack is pending. |
+| Area | Evidence | Status |
+| --- | --- | --- |
+| Container CPU fallback | The pinned Ollama container selected CPU in Auto because Docker had no NVIDIA runtime. Qwen3 1.7B generated eight tokens. Docker had no GPU device requests and Ollama reported its CPU backend. | Real pass |
+| Container NVIDIA | WSL detected an RTX 4060 Laptop with 8,188 MiB VRAM. The pinned image failed Docker device selection with `could not select device driver ... with capabilities: [[gpu]]`. A diagnostic container with the WSL CUDA device and libraries mounted directly also failed NVML initialization. The shared daemon was left as configured. | Blocked on NVIDIA Container Toolkit in a dedicated distro |
+| Codex Qwen | Codex CLI 0.172.0 used Qwen3 1.7B through the container's Responses API. In the workspace-write sandbox it invoked a prepared shell fixture that created two Python files and ran a unit test with exit 0. Independent verification also passed. A less directed prompt created both files and invoked the terminal, but generated invalid Python. The run was stopped after repeated failing tests. | Real tool-chain pass with a prepared command. Autonomous coding remains unreliable on 1.7B |
+| Open WebUI RAG | An authenticated request uploaded and indexed a text fixture through Open WebUI, BGE-M3 and Qdrant. The stored point matched the uploaded file ID. The chat API returned the random confirmation code and cited the fixture. | Real API pass |
+| Backup and restore | Stopped the test stack, backed up its actual Open WebUI SQLite database and workspace, changed both, then restored. The original account and file returned, SQLite integrity was OK, previous state was retained and an Ollama blob stayed in place. | Real data pass |
+| Update and rollback | Windows extracted and verified the candidate ZIP, checked eligibility and rejection cases, then switched and restored the program pointer with scratch settings. | Real archive and pointer check. Full installed update and HTTPS feed pending |
+| Kokoro and Silero | Separate real requests to Voice API returned 175,048-byte English and 252,876-byte Russian WAVs with RIFF/WAVE headers. Both ran on CPU with cold model caches. | Real pass |
+| SDXL, img2img, Wan 2.1 | WSL exposed 9.7 GiB total RAM, below the catalogue's SDXL 16 GiB and Wan 24 GiB requirements. Both image paths use SDXL Base. Internal graph references and upstream size and SHA256 metadata matched for all four pinned weights. No weights were loaded. Wan stays experimental. | Deferred for capacity |
+| Source and Voice API | 13 Python tests, 77 Bash/Python/JSON source checks, Compose validation, actionlint and lightweight Voice API checks passed locally. Hosted GitHub Actions are pending. | Local pass |
+| Clean Windows guest | Installation, reboot/resume, shortcut launch, update and restore procedure is below. | Pending |
 
-The pinned Docker NVIDIA path and an actual GPU response in the product distribution remain release gates. The active host showed high memory pressure and near-full swap, so it is not a clean capacity baseline. The native GPU result validates inference on this WSL host. The production NVIDIA Container Toolkit path and the shipped default Qwen model still require acceptance.
+Windows PowerShell also verified the extracted ZIP and initialized both WinForms entry points. The existing 24-button dispatcher exercise used stubs for external operations. Gitleaks and the package scanner checked the build 3 changes and package inputs. Runtime tests used one model at a time. The scratch Ollama container had a 3 GiB RAM cap with zero container swap, and TTS used a separate 2 GiB CPU service.
 
-## Running the remaining VM checks
+The previous build passed native NVIDIA inference with Qwen3 0.6B, a lightweight ComfyUI graph, Whisper audio transcription, authenticated MCP and AI Teacher skills discovery. Those runs did not exercise the build 3 container NVIDIA path or the full visual models. The Windows transport fault-injection tests simulate errors. Archive extraction and pointer-switch tests exercise real files with scratch settings.
 
-Use a disposable Windows 11 x64 VM with nested virtualization enabled. For NVIDIA acceptance, use a machine or VM where WSL sees a supported NVIDIA adapter. Keep the extracted package directory across reboot.
+## Clean Windows 11 VM acceptance
+
+Use a fresh Windows 11 x64 VM with nested virtualization enabled and a fixed NTFS drive. Run PowerShell as administrator for the installation phase. Keep the extracted directory through restart. Use a dedicated CUDA-capable WSL host or GPU-enabled VM for the NVIDIA run. Save installer output, effective compute mode, service logs and model outputs as evidence. Keep sensitive logs and user fixtures outside the release ZIP.
+
+1. Verify the release ZIP SHA256 against the supplied sidecar. Extract to `C:\QA\LocalAI` and start with the dry-run phase.
+2. Use CPU for the first clean install. If the worker returns exit 10, reboot and run Resume with the same package. Use Acceptance to rerun endpoint and inference checks after installation. Manually open the actual installed shortcut and review the launcher logs.
+3. Run Maintenance to verify snapshot and restore with a real workspace file. For upgrade and rollback, install build 2 in a separate clean VM with the same scenario, then run Maintenance with the build 3 ZIP and sidecar. For hosted update acceptance, place the ZIP and generated feed in the same trusted HTTPS directory and exercise Check, Download and Roll back through the launcher.
+4. Repeat the installation on a fresh GPU-capable guest using `-Compute GPU`. Confirm nonzero model VRAM in `/api/ps`. On a separate CPU-only guest choose Auto and verify requested Auto, effective CPU and zero model VRAM.
+5. Add the Creative components through setup on the GPU guest for graphics and voice checks. Run one heavy workload at a time. For document QA, attach a fixture containing a random value and confirm both the value and the cited source. For Codex Qwen, ask it to create two Python files and execute a unit test. For SDXL, generate a PNG and reuse it as the source for image-to-image. For Wan video, check that the output decodes and record its dimensions, duration, peak usage and any stability issues. Stop any run that exceeds available RAM or VRAM or causes sustained swap growth. Allow at least 16 GiB RAM and 6 GiB VRAM for SDXL or 24 GiB RAM and 8 GiB VRAM for Wan.
 
 ```powershell
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\tests\windows-vm-release.ps1 -Package C:\QA\LocalAI -Phase Verify
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\tests\windows-vm-release.ps1 -Package C:\QA\LocalAI -Phase Install -DisposableVm
-powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File .\tests\windows-vm-release.ps1 -Package C:\QA\LocalAI -Phase Resume -DisposableVm
+$root = 'C:\QA\LocalAI'
+$qa = Join-Path $root 'tests\windows-vm-release.ps1'
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $qa -Package $root -Phase Verify
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $qa -Package $root -Phase Install -Compute CPU -DisposableVm
+# Run after reboot only when the installer returned exit 10.
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $qa -Package $root -Phase Resume -Compute CPU -DisposableVm
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $qa -Package $root -Phase Maintenance -DisposableVm
+# In the separate upgrade VM where the scenario installed build 2:
+powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $qa -Package C:\QA\Build2 -Phase Maintenance -DisposableVm -UpgradeArchive 'C:\QA\Local-AI-Center-v0.1.0-alpha-build.3-Windows-WSL2.zip'
 ```
 
-Exit code 10 requests a reboot. The acceptance phase checks the actual shortcut, dependency startup from Open WebUI, Windows loopback APIs, generated tokens and shutdown of the test stack. Run again for GPU on a separate GPU-enabled VM or specify `-Compute GPU` for the initial installation. Pass an extracted ZIP to the Windows test helpers and test rollback against a known newer compatible candidate before publishing.
-
-Windows transport, shortcut and update tests also run through `tests/test-windows-release.ps1 -Archive <ZIP>`. The Python suite covers 12 test cases, including mocked fallback and dependency ordering. Bash, Python and JSON validation covers 78 files. The WinForms dispatcher test invokes each button event with external effects stubbed. Real browser, terminal and dialog interactions still need VM acceptance.
-
-Linux probes live in `tests/functional-release.py`. Use them only against an isolated stack. The probes accept loopback origins for Ollama, Qdrant, MCPO, ComfyUI and Voice Studio. For MCP, set `LAC_MCP_TOKEN` in the environment and use a test workspace containing `lac-mcp-probe.txt`.
-
-## Limitations
-
-- AMD and Intel run on CPU in this bundle. ROCm, Vulkan and Intel GPU paths remain outside acceptance.
-- Program rollback keeps current data and runtime configuration. Runtime-schema changes need a separate migration. This candidate includes an example release feed and uses a manually configured trusted HTTPS endpoint.
-- Test the full SDXL and Wan workflows with their verified weights and compatible memory. Video remains experimental.
-- Keep live model downloads and benchmark outputs outside the installer ZIP. Run Gitleaks and the package scan on the final commit.
-
-[Microsoft WSL interop report](https://github.com/microsoft/WSL/issues/13864) · [NVIDIA Container Toolkit installation](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html) · [NVIDIA CUDA on WSL](https://docs.nvidia.com/cuda/wsl-user-guide/)
+The source checkout includes `tests/functional-release.py` with `codex-tools`, `webui-rag`, `voice` and image CLI probes. Pass only explicit loopback origins for a disposable stack. `webui-rag` creates an account and stores a fixture. The GPU provisioning path is intended for an isolated product distro. [NVIDIA Container Toolkit installation guide](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/install-guide.html)

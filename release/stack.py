@@ -142,7 +142,8 @@ class Stack:
             services["ollama"].update(
                 image="ollama/ollama@sha256:910d0d8107b538fb0894e63163eb195de0cc7aefcbc666dc62d3b18f71124592", network_mode="host",
                 environment={"OLLAMA_HOST": f"127.0.0.1:{self.ports['ollama']}",
-                             "OLLAMA_NO_CLOUD": "1"},
+                             "OLLAMA_NO_CLOUD": "1", "OLLAMA_MAX_LOADED_MODELS": "1",
+                             "OLLAMA_NUM_PARALLEL": "1", "OLLAMA_CONTEXT_LENGTH": "8192"},
                 volumes=[self.mount("ollama", "/root/.ollama")])
             self.configure_ollama(services["ollama"], self.config.get("ollama_backend", "cpu"))
         for name, path, port in (
@@ -599,7 +600,8 @@ class Stack:
             cmd = [str(self.base / "node/bin/codex")]
             if name == "codex-qwen":
                 env["CODEX_OSS_BASE_URL"] = self.url("ollama", "/v1")
-                cmd.extend(["--oss", "--local-provider", "ollama", "--model", self.model])
+                cmd.extend(["--oss", "--local-provider", "ollama", "--model", self.model,
+                            "-c", "model_context_window=8192"])
             else:
                 cmd.extend(["-c", 'model_provider="openai"'])
                 if subprocess.run([cmd[0], "login", "status"], env=env).returncode:

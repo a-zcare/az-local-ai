@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.1.0-alpha · build 3
+
+- Set Ollama to one resident model and one parallel request slot with an 8,192-token context for local Codex.
+- Switched TTS to CPU PyTorch, pinned Kokoro assets and enabled checksum-verified Silero Aidar synthesis for Russian.
+- Added a WebUI document indexing and retrieval probe and a Codex file and terminal acceptance probe.
+- Added the build number to the installer's ZIP name and pinned GitHub Actions and made Windows CI verify the ZIP built by Linux CI.
+- Protected existing backup files from deletion when another operation owns the same destination.
+- Expanded the Windows VM scenario to cover snapshot restore, local upgrade and rollback.
+
 ## v0.1.0-alpha · build 2
 
 - Added Ollama NVIDIA CUDA provisioning, inference-based validation and CPU fallback.

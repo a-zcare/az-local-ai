@@ -122,6 +122,23 @@ class ReleaseTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "checksum"):
                 snapshot.restore(base, archive)
 
+    def test_backup_preserves_archive_created_by_another_writer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            archive = base / "snapshot.tar.gz"
+            original_open = Path.open
+
+            def competing_open(path, mode="r", *args, **kwargs):
+                if path == archive and mode == "xb":
+                    with original_open(path, "wb") as other_writer:
+                        other_writer.write(b"another backup")
+                return original_open(path, mode, *args, **kwargs)
+
+            with patch.object(Path, "open", new=competing_open):
+                with self.assertRaises(FileExistsError):
+                    snapshot.snapshot(base, archive)
+            self.assertEqual(archive.read_bytes(), b"another backup")
+
     def test_interrupted_install_keeps_pending_identity(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

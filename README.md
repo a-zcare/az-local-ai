@@ -1,8 +1,8 @@
 # Local AI Center
 
-Local AI Center installs a selectable stack of local AI tools on Windows 11 x64 with WSL2. Version **v0.1.0-alpha** uses its own Ubuntu 24.04 distribution, runtime data directory and fixed-per-installation ports.
+Local AI Center installs a selectable stack of local AI tools on Windows 11 x64 with WSL2. Version **v0.1.0-alpha build 3** uses its own Ubuntu 24.04 distribution, runtime data directory and fixed-per-installation ports.
 
-[Русский](README.ru.md) · [Installation](INSTALL.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md)
+[Русский](README.ru.md) · [Installation](INSTALL.md) · [FAQ](FAQ.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md)
 
 Download the installer ZIP and SHA256 file, verify the checksum, extract the archive and double-click **Install-LocalAI.cmd**. Choose a profile and adjust its components before installing.
 

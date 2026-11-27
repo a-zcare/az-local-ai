@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCUMENTS = {"README.md", "README.ru.md", "INSTALL.md", "TROUBLESHOOTING.md",
-             "SECURITY.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "RELEASE_READINESS.md"}
+             "SECURITY.md", "FAQ.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "RELEASE_READINESS.md"}
 ROOT_FILES = DOCUMENTS | {"Install-LocalAI.cmd", "install.sh", "compose.yaml", ".env.example"}
 PREFIXES = {"release", "installer", "configs", "integrations", "launcher", "models", "scripts", "workflows"}
 SUFFIXES = {".ps1", ".py", ".sh", ".vbs", ".json", ".yaml", ".yml", ".txt", ".html"}
@@ -41,7 +41,7 @@ def scan(path, content):
 
 
 def selected(path):
-    return str(path) in ROOT_FILES or (
+    return str(path) in ROOT_FILES or str(path) == "tests/windows-vm-release.ps1" or (
         len(path.parts) > 1 and path.parts[0] in PREFIXES and path.suffix in SUFFIXES
         and str(path) != "release/package.py" and not forbidden(path)
     )
@@ -89,10 +89,13 @@ def main():
     version = metadata["version"]
     if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-[a-z0-9.]+)?", version):
         raise ValueError("Unsupported release version")
+    sequence = metadata["sequence"]
+    if type(sequence) is not int or sequence < 1:
+        raise ValueError("Invalid release build number")
     manifest = {**metadata, "commit": revision,
                 "files": {name: hashlib.sha256(data).hexdigest() for name, data in sorted(content.items())}}
     args.output.mkdir(parents=True, exist_ok=True)
-    output = args.output / f"Local-AI-Center-{version}-Windows-WSL2.zip"
+    output = args.output / f"Local-AI-Center-{version}-build.{sequence}-Windows-WSL2.zip"
     with zipfile.ZipFile(output, "w") as archive:
         for path, data in sorted(content.items()):
             add(archive, path, data)

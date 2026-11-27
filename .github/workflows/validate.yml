@@ -12,10 +12,11 @@ jobs:
   validate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: '3.12'
       - name: Validate source, profiles and Compose
@@ -45,9 +46,9 @@ jobs:
           python3 release/package.py
           cd dist
           sha256sum -c *.sha256
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: Local-AI-Center-v0.1.0-alpha-Windows-WSL2
+          name: Local-AI-Center-Windows-WSL2
           path: |
             dist/*.zip
             dist/*.sha256
@@ -55,16 +56,31 @@ jobs:
           if-no-files-found: error
 
   windows:
+    needs: validate
     runs-on: windows-latest
     defaults:
       run:
         shell: powershell
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - name: Parse PowerShell and check launcher routing
         run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/check-powershell.ps1
-      - name: WSL transport regression tests
-        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test-windows-release.ps1
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Local-AI-Center-Windows-WSL2
+          path: dist
+      - name: Check release transport and archive
+        run: |
+          $archive = @(Get-ChildItem -LiteralPath dist -Filter '*.zip')
+          if ($archive.Count -ne 1) { throw 'Expected one release archive.' }
+          $zip = $archive[0].FullName
+          $expected = (Get-Content -LiteralPath "$zip.sha256" -Raw).Trim() -split '\s+'
+          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expected[0]) {
+            throw 'Downloaded release archive failed SHA256 verification.'
+          }
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/test-windows-release.ps1 -Archive $zip
       - name: Installer dry run
         run: |
           $output = powershell.exe -NoProfile -ExecutionPolicy Bypass -File release/Install-LocalAI.ps1 -DryRun -Profile full

@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+import secrets
 import sqlite3
 import subprocess
 import tempfile
@@ -43,17 +44,50 @@ def generation(args):
     if args.expect_gpu:
         assert vram > 0
     if args.codex:
-        with tempfile.TemporaryDirectory(prefix="lac-functional-codex-") as tmp:
-            env = {key: value for key, value in os.environ.items() if key not in {
-                "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"}}
-            env.update(CODEX_HOME=str(Path(tmp) / "codex"), CODEX_OSS_BASE_URL=args.ollama + "/v1")
-            result = subprocess.run([args.codex, "exec", "--oss", "--local-provider", "ollama",
-                                     "--model", args.model, "--sandbox", "read-only",
-                                     "--skip-git-repo-check", "-C", tmp,
-                                     "Reply with exactly LAC-QWEN-OK. Do not use tools."],
-                                    env=env, capture_output=True, text=True, check=True, timeout=420)
-            assert result.stdout.strip(), result.stderr
-            print("PASS Codex Qwen local response:", result.stdout.strip()[:160])
+        codex_tools(args)
+
+
+def codex_tools(args):
+    with tempfile.TemporaryDirectory(prefix="lac-functional-codex-", dir=Path.home()) as tmp:
+        work = Path(tmp) / "workspace"
+        work.mkdir()
+        codex_home = Path(tmp) / "codex"
+        codex_home.mkdir()
+        (work / "create-and-test.sh").write_text(
+            "set -eu\n"
+            "printf '%s\\n' 'def add(a, b): return a + b' > calc.py\n"
+            "cat > test_calc.py <<'PYTHON'\n"
+            "import unittest\n"
+            "from calc import add\n"
+            "class TestCalc(unittest.TestCase):\n"
+            "    def test_add(self):\n"
+            "        self.assertEqual(add(2, 3), 5)\n"
+            "PYTHON\n"
+            "python3 -m unittest -v\n"
+        )
+        # Isolate the CLI's user configuration and skills as well as its project.
+        env = {key: value for key, value in os.environ.items() if key not in {
+            "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"}}
+        env.update(HOME=tmp, CODEX_HOME=str(codex_home), CODEX_OSS_BASE_URL=args.ollama + "/v1")
+        result = subprocess.run([
+            args.codex, "-a", "never", "exec", "--oss", "--local-provider", "ollama",
+            "--model", args.model, "-c", "model_context_window=8192",
+            "-c", 'model_reasoning_effort="none"', "--sandbox", "workspace-write",
+            "--skip-git-repo-check", "--json", "-C", str(work),
+            'Call the exec_command tool now with exactly {"cmd":"bash create-and-test.sh"}. '
+            'This script creates two Python files and runs a unit test. Report the result.'
+        ], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=420)
+        print(result.stdout, end="", flush=True)
+        if result.returncode:
+            raise RuntimeError(result.stderr)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        commands = [event["item"] for event in events if event["type"] == "item.completed"
+                    and event["item"]["type"] == "command_execution"]
+        assert any("bash create-and-test.sh" in item["command"] and item["exit_code"] == 0
+                   and "Ran 1 test" in item["aggregated_output"] for item in commands), result.stderr
+        assert (work / "calc.py").is_file() and (work / "test_calc.py").is_file()
+        subprocess.run(["python3", "-m", "unittest", "-v"], cwd=work, check=True)
+        print("PASS Codex created both files and invoked a passing unit test")
 
 
 def rag(args):
@@ -85,6 +119,43 @@ def rag(args):
         call(args.qdrant, prefix, method="DELETE")
 
 
+def webui_rag(args):
+    # This creates an account and stores a document. Use only a disposable stack.
+    token = call(args.webui, "/api/v1/auths/signup", {
+        "name": "Release QA", "email": f"lac-{uuid.uuid4().hex}@example.com",
+        "password": secrets.token_urlsafe(24),
+    })["token"]
+    marker = "ORCHID-" + uuid.uuid4().hex[:8].upper()
+    question = "What is the Mariner maintenance confirmation code? Copy it exactly from the source."
+    with tempfile.TemporaryDirectory(prefix="lac-webui-rag-") as tmp:
+        fixture = Path(tmp) / "mariner.txt"
+        fixture.write_text(f"The Mariner maintenance confirmation code is {marker}.\n")
+        uploaded = json.loads(subprocess.check_output([
+            "curl", "-fsS", "--max-time", "240", "--noproxy", "*", "-H",
+            f"Authorization: Bearer {token}", "-F", f"file=@{fixture};type=text/plain",
+            args.webui + "/api/v1/files/?process=true&process_in_background=false",
+        ]))
+    file_id = uploaded["id"]
+    status = call(args.webui, f"/api/v1/files/{file_id}/process/status", token=token)
+    assert status["status"] == "completed", status
+    indexed = call(args.qdrant, "/collections/open-webui_files/points/scroll", {
+        "filter": {"must": [{"key": "tenant_id", "match": {"value": f"file-{file_id}"}}]},
+        "limit": 1, "with_payload": True,
+    })["result"]["points"]
+    assert indexed and marker in indexed[0]["payload"]["text"], indexed
+    print("PASS Open WebUI uploaded and indexed the fixture in Qdrant", flush=True)
+    answer = call(args.webui, "/api/chat/completions", {
+        "model": args.model, "stream": False,
+        "messages": [{"role": "user", "content": question}],
+        "files": [{"type": "file", "id": file_id, "name": "mariner.txt"}],
+        "params": {"temperature": 0, "num_predict": 512, "reasoning_effort": "none"},
+    }, token=token)
+    content = answer["choices"][0]["message"]["content"]
+    assert marker.lower() in content.lower(), content
+    assert "mariner.txt" in json.dumps(answer.get("sources", [])), answer.get("sources")
+    print("PASS Open WebUI answered with the generated confirmation code and reported the source")
+
+
 def mcp(args):
     token = os.environ["LAC_MCP_TOKEN"]
     paths = call(args.mcp, "/filesystem/openapi.json", token=token)["paths"]
@@ -103,12 +174,16 @@ def mcp(args):
 def voice(args):
     assert b"Voice Studio" in call(args.voice, "/", binary=True)
     models = call(args.voice, "/v1/models")
-    assert {entry["id"] for entry in models["data"]} >= {"local-tts", "whisper-1"}
+    expected_models = {"local-tts"} if args.tts_only else {"local-tts", "whisper-1"}
+    assert {entry["id"] for entry in models["data"]} >= expected_models
     if args.input:
         audio = Path(args.input).read_bytes()
     else:
         audio = call(args.voice, "/v1/audio/speech", {"model": "local-tts",
-                     "input": "The quick brown fox jumps over the lazy dog.", "voice": args.voice_id,
+                     "input": ("Привет! Это проверка синтеза речи."
+                               if args.voice_id in {"ru", "aidar"} else
+                               "The quick brown fox jumps over the lazy dog."),
+                     "voice": args.voice_id,
                      "response_format": "wav"}, binary=True, timeout=360)
         assert audio[:4] == b"RIFF" and audio[8:12] == b"WAVE" and len(audio) > 2048
         print(f"PASS Voice API TTS ({len(audio)} WAV bytes)", flush=True)
@@ -213,19 +288,25 @@ def teacher(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     cases = parser.add_subparsers(dest="case", required=True)
-    for scenario, function in (("generate", generation), ("rag", rag), ("mcp", mcp),
+    for scenario, function in (("generate", generation), ("codex-tools", codex_tools), ("rag", rag), ("webui-rag", webui_rag), ("mcp", mcp),
                                ("voice", voice), ("image", image), ("backup", backup), ("teacher", teacher)):
         item = cases.add_parser(scenario)
         item.set_defaults(run=function)
-        if scenario in {"generate", "rag"}:
+        if scenario in {"generate", "codex-tools", "rag"}:
             item.add_argument("--ollama", type=local_origin, required=True)
             item.add_argument("--model", default="qwen3:1.7b")
         if scenario == "generate":
             item.add_argument("--codex")
             item.add_argument("--expect-gpu", action="store_true")
+        if scenario == "codex-tools":
+            item.add_argument("--codex", required=True)
         if scenario == "rag":
             item.add_argument("--qdrant", type=local_origin, required=True)
             item.add_argument("--embed-model", default="bge-m3")
+        if scenario == "webui-rag":
+            item.add_argument("--webui", type=local_origin, required=True)
+            item.add_argument("--qdrant", type=local_origin, required=True)
+            item.add_argument("--model", default="qwen3:1.7b")
         if scenario == "mcp":
             item.add_argument("--mcp", type=local_origin, required=True)
             item.add_argument("--workspace", required=True)
