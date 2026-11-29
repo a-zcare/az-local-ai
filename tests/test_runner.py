@@ -133,6 +133,29 @@ class QueueTests(unittest.TestCase):
         self.assertEqual(prior.read_text(), "previous run\n")
         self.assertTrue((logs / "example.codex.8.log").is_file())
 
+    def test_log_collision_keeps_task_pending(self):
+        self.enqueue("AGENT=codex\n")
+        logs = self.queue / "logs"
+        logs.mkdir()
+        # Pin the next log name so it collides even with log-based numbering.
+        original = runner.last_attempt
+        self.addCleanup(setattr, runner, "last_attempt", original)
+        runner.last_attempt = lambda name, counter: 0
+        (logs / "example.codex.1.log").write_text("earlier\n")
+        runner.ROOT, runner.STATE, runner.LOGS = self.queue, self.queue / "state", logs
+        (self.queue / "state").mkdir()
+        with self.assertRaises(FileExistsError):
+            runner.task_attempt(self.queue / "pending/example.md", False, 0)
+        self.assertEqual((logs / "example.codex.1.log").read_text(), "earlier\n")
+        # The queue loop must keep the task pending instead of moving it to failed/.
+        argv = sys.argv
+        self.addCleanup(setattr, sys, "argv", argv)
+        sys.argv = ["runner", "--once"]
+        self.assertEqual(runner.main(), 3)
+        self.assertTrue((self.queue / "pending/example.md").is_file())
+        self.assertFalse((self.queue / "failed/example.md").exists())
+        self.assertIn("log collision", (logs / "runner.log").read_text())
+
     def test_cloud_task_ignores_local_context_when_disabled(self):
         self.env.update(LOCAL_AI="off", CODEX_CMD="bash -c 'echo ready > result'")
         self.enqueue("AGENT=codex\nLOCAL_CONTEXT=yes\nPUBLIC_TOPIC=python\nDOCS=missing.md\n")

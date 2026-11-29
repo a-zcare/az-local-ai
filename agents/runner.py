@@ -538,6 +538,11 @@ def main():
                 for path in pending:
                     try:
                         outcome = task_attempt(path, args.full, lock.fileno())
+                    except FileExistsError as error:
+                        # A log name collision is a runner fault, not a task failure:
+                        # keep the task pending and the earlier log intact.
+                        log(f"{path.name}: log collision, task kept pending ({error.filename})")
+                        outcome = "waiting"
                     except (ValueError, subprocess.CalledProcessError, OSError) as error:
                         log(f"{path.name}: {error}")
                         outcome = "failed"
