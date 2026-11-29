@@ -4,7 +4,7 @@
 #
 #   az-agents auto   [--full] [--dir DIR] [--prompt TEXT]   Claude -> Codex -> Qwen -> снова Claude
 #   az-agents run    claude|codex|qwen [--full] [--dir DIR] [--prompt TEXT]
-#   az-agents limits [--probe]          состояние лимитов (--probe: реальный короткий запрос)
+#   az-agents limits [--probe]          известные лимиты и проверка авторизации без генерации
 #   az-agents local  on|off|status      локальный ИИ: включить/выключить (выгрузить модели)
 #   az-agents reorg  [status]           реорганизация GitHub (runner из ~/az-runner)
 #   az-agents config                    показать настройки
@@ -13,69 +13,86 @@ set -uo pipefail
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/az-agents"
 CONF="$CONF_DIR/config"
 # Состояние лимитов общее с az-agent-runner: оба знают, кто сейчас на паузе.
-STATE_DIR="${AZ_STATE_DIR:-$HOME/az-runner/state}"
+export RUNNER_HOME="${RUNNER_HOME:-$HOME/az-runner}"
+STATE_DIR="$RUNNER_HOME/state"
 LOG_DIR="${AZ_LOG_DIR:-$HOME/.local/state/az-agents/logs}"
 mkdir -p "$CONF_DIR" "$STATE_DIR" "$LOG_DIR"
 [ -f "$CONF" ] || cat > "$CONF" <<'EOF'
 # Настройки az-agents
-LOCAL_AI=on                 # on: Qwen участвует в авто-режиме; off: только Claude и Codex
-ORDER="claude codex qwen"   # порядок предпочтения в авто-режиме
+LOCAL_AI=off                # on: Qwen участвует в авто-режиме; off: только Claude и Codex
 QWEN_MODEL=qwen3.5:9b
 QWEN_CODEX_HOME=$HOME/.codex-qwen   # отдельный лёгкий профиль Codex для Qwen (маленький контекст)
 COOLDOWN_SEC=1800           # через сколько снова пробовать агента после лимита
-SWITCH_BACK=on              # когда работает Qwen, проверять и возвращаться к Claude/Codex
-SWITCH_BACK_CHECK_SEC=900
 EOF
 # shellcheck disable=SC1090
 . "$CONF"
-LOCAL_AI="${LOCAL_AI:-on}"; ORDER="${ORDER:-claude codex qwen}"; QWEN_MODEL="${QWEN_MODEL:-qwen3.5:9b}"
-QWEN_CODEX_HOME="${QWEN_CODEX_HOME:-$HOME/.codex-qwen}"; COOLDOWN_SEC="${COOLDOWN_SEC:-1800}"
-SWITCH_BACK="${SWITCH_BACK:-on}"; SWITCH_BACK_CHECK_SEC="${SWITCH_BACK_CHECK_SEC:-900}"
+LOCAL_AI="${LOCAL_AI:-off}"
+QWEN_MODEL="${QWEN_MODEL:-qwen3.5:9b}"
+QWEN_CODEX_HOME="${QWEN_CODEX_HOME:-$HOME/.codex-qwen}"
+export COOLDOWN_SEC="${COOLDOWN_SEC:-1800}"
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin" ;; esac; export PATH
 [ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
 
-# Сообщения о лимите в интерактивном режиме. Узкие, чтобы не срабатывать на обычный текст.
-LIMIT_RE_claude="${LIMIT_RE_claude:-(usage limit reached|hit your (session |weekly |opus |usage )?limit|limit reached [·∙•] resets|Claude AI usage limit|out of (extra )?usage)}"
-LIMIT_RE_codex="${LIMIT_RE_codex:-(hit your usage limit|usage limit has been reached|rate limit reached for|quota exceeded)}"
-LIMIT_RE_qwen='(?!)'   # у локальной модели лимитов нет
-
+CENTER_ROOT="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+RUNNER="$CENTER_ROOT/agents/runner.py"
 now() { date +%s; }
-say() { printf '\033[1;36m[az-agents]\033[0m %s\n' "$*" >&2; }
+say() { printf '[az-agents] %s\n' "$*" >&2; }
 blocked_until() { cat "$STATE_DIR/$1.blocked" 2>/dev/null || echo 0; }
 is_blocked() { [ "$(now)" -lt "$(blocked_until "$1")" ]; }
-block() { echo $(( $(now) + COOLDOWN_SEC )) > "$STATE_DIR/$1.blocked"; }
-unblock() { rm -f "$STATE_DIR/$1.blocked"; }
-fmt_time() { date -d "@$1" '+%H:%M %d.%m'; }
-strip_ansi() { sed -E 's/\x1b\[[0-9;?]*[ -\/]*[@-~]//g; s/\x1b\][^\x07]*(\x07|\x1b\\)//g; s/\r/\n/g' | tr -d '\000-\010\013\014\016-\037'; }
+fmt_time() { date -d "@$1" '+%F %H:%M %Z'; }
 
-agent_enabled() { [ "$1" != qwen ] || [ "$LOCAL_AI" = on ]; }
+agent_enabled() {
+  case "$1" in
+    claude) [[ "${CLAUDE_ENABLED:-on}" == on ]] ;;
+    codex) [[ "${CODEX_ENABLED:-on}" == on ]] ;;
+    qwen) [[ "$LOCAL_AI" == on ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+cmd_setting() {
+  local key="${1:-}" value="${2:-}" tmp
+  case "$key:$value" in
+    CLAUDE_ENABLED:on|CLAUDE_ENABLED:off|CODEX_ENABLED:on|CODEX_ENABLED:off|AUTO_SWITCH:on|AUTO_SWITCH:off) ;;
+    AGENT_ORDER:*)
+      AGENT_ORDER="$value" python3 "$RUNNER" --order >/dev/null || return ;;
+    *) say "Invalid setting"; return 2 ;;
+  esac
+  tmp=$(mktemp "$CONF_DIR/config.XXXXXXXX") || return
+  awk -v key="$key" -v value="$value" '$0 !~ "^"key"=" {print} END {print key"="value}' "$CONF" > "$tmp" &&
+    mv -f "$tmp" "$CONF"
+}
+
+project_lock() {
+  local dir lock
+  dir=$(realpath "$1") || return
+  lock=$(printf %s "$dir" | sha256sum)
+  exec 9>"$STATE_DIR/project-${lock%% *}.lock"
+  flock -n 9 || { say "An agent is already working in this project"; return 1; }
+}
+
+with_skills() {
+  local guidance
+  guidance=$(python3 "$CENTER_ROOT/agents/skill_kit.py" preview --provider "$1" --project "$2") || return
+  if [[ -n "$guidance" ]]; then
+    CMD+=("${3:+$3"$'\n\n'"}$guidance")
+  elif [[ -n "$3" ]]; then
+    CMD+=("$3")
+  fi
+}
 
 # Команда интерактивного агента в виде массива
 build_cmd() {  # $1=agent $2=full(0|1) $3=prompt
-  local a=$1 full=$2 p=$3
+  local a=$1 full=$2
   CMD=()
   case $a in
     claude) CMD=(claude); [ "$full" = 1 ] && CMD+=(--dangerously-skip-permissions) ;;
     codex)  CMD=(codex);  [ "$full" = 1 ] && CMD+=(--dangerously-bypass-approvals-and-sandbox) ;;
     qwen)   CMD=(env "CODEX_HOME=$QWEN_CODEX_HOME" codex --oss --local-provider ollama -m "$QWEN_MODEL")
-            [ "$full" = 1 ] && CMD+=(--dangerously-bypass-approvals-and-sandbox) ;;
+            ;;
     *) echo "неизвестный агент: $a" >&2; return 1 ;;
   esac
-  [ -n "$p" ] && CMD+=("$p")
   return 0
-}
-
-# Короткий реальный запрос: 0 = доступен, 2 = лимит, 1 = другая ошибка
-probe() {
-  local a=$1 out rc re
-  case $a in
-    claude) out=$(cd /tmp && timeout 90 claude -p --max-turns 1 "Reply with one word: ok" 2>&1); rc=$? ;;
-    codex)  out=$(cd /tmp && timeout 120 codex exec --skip-git-repo-check "Reply with one word: ok" 2>&1); rc=$? ;;
-    qwen)   curl -sf -m 5 http://127.0.0.1:11434/api/tags | grep -q "\"${QWEN_MODEL}\"" && return 0 || return 1 ;;
-  esac
-  re="LIMIT_RE_$a"; re="${!re}"
-  if grep -Eiq "$re|usage limit|rate limit|429" <<<"$out"; then return 2; fi
-  [ "$rc" -eq 0 ] && return 0 || return 1
 }
 
 handoff() {  # $1=dir $2=from $3=reason $4=transcript $5=prompt
@@ -94,131 +111,96 @@ handoff() {  # $1=dir $2=from $3=reason $4=transcript $5=prompt
       echo '```'; git -C "$d" status --short | head -40; git -C "$d" diff --stat | tail -3; echo '```'
     fi
     if [ -s "$4" ]; then
-      echo "Последний вывод $2 (хвост):"; echo '```'
-      strip_ansi < "$4" | grep -v '^[[:space:]]*$' | tail -n 60
-      echo '```'
+      printf 'Локальный журнал: %s\n' "$4"
     fi
   } >> "$f"
 }
 
-# Фоновый наблюдатель: ловит сообщение о лимите в новом выводе, подтверждает его коротким
-# запросом (чтобы не сработать на обычный текст) и закрывает агента.
-watch_session() {  # $1=agent $2=log $3=pid оболочки, запустившей script $4=flag-file
-  local a=$1 log=$2 wpid=$3 flag=$4 re pos=0 size last_check b; re="LIMIT_RE_$a"; re="${!re}"
-  last_check=$(now)
-  sleep 5
-  while kill -0 "$wpid" 2>/dev/null; do
-    size=$(stat -c %s "$log" 2>/dev/null || echo 0)
-    if [ "$a" != qwen ] && [ "$size" -gt "$pos" ]; then
-      if tail -c +"$((pos + 1))" "$log" | strip_ansi | grep -Eiq "$re"; then
-        sleep 2; probe "$a"
-        if [ $? -eq 2 ]; then echo limit > "$flag"; kill_agent "$wpid"; return; fi
+# The monitor reads the streamed terminal output and never sends a model request.
+run_session() {
+  local agent=$1 full=$2 dir=$3 prompt=$4 logfile rc child watcher
+  build_cmd "$agent" "$full" "$prompt" && with_skills "$agent" "$dir" "$prompt" || return 1
+  logfile=$(mktemp "$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$agent.XXXXXXXX.log")
+  cd "$dir" || return 1
+  script -qfec "$(printf '%q ' "${CMD[@]}")" "$logfile" </dev/tty >/dev/tty &
+  child=$!
+  (
+    while kill -0 "$child" 2>/dev/null; do
+      if [[ "$agent" != qwen ]] && python3 "$RUNNER" --observe "$agent" "$logfile" 0; then
+        kill -TERM "$child" 2>/dev/null || true
+        break
       fi
-      pos=$size
-    fi
-    if [ "$a" = qwen ] && [ "$SWITCH_BACK" = on ] && [ $(( $(now) - last_check )) -ge "$SWITCH_BACK_CHECK_SEC" ]; then
-      last_check=$(now)
-      for b in $ORDER; do
-        [ "$b" = qwen ] && break
-        is_blocked "$b" && continue
-        if probe "$b"; then unblock "$b"; echo "back:$b" > "$flag"; kill_agent "$wpid"; return; fi
-        block "$b"
-      done
-    fi
-    sleep 4
-  done
-}
-kill_agent() {  # завершить процесс агента внутри script
-  local s; for s in $(pgrep -P "$1" -x script); do pkill -TERM -P "$s"; done
-  sleep 3
-  for s in $(pgrep -P "$1" -x script); do pkill -KILL -P "$s"; done
-}
-
-run_session() {  # $1=agent $2=full $3=dir $4=prompt ; печатает "исход|лог": done|limit|back:<agent>
-  local a=$1 full=$2 d=$3 p=$4 log flag wpid
-  build_cmd "$a" "$full" "$p" || return 1
-  log="$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$a.log"; flag=$(mktemp); : > "$log"
-  cd "$d" || return 1
-  local me=$BASHPID   # до "&": в фоновой команде $BASHPID был бы уже PID наблюдателя
-  watch_session "$a" "$log" "$me" "$flag" & wpid=$!
-  script -qfec "$(printf '%q ' "${CMD[@]}")" "$log" </dev/tty >/dev/tty 2>&1
-  kill "$wpid" 2>/dev/null; wait "$wpid" 2>/dev/null
-  local res; res=$(cat "$flag"); rm -f "$flag"
-  if [ -z "$res" ] && [ "$a" != qwen ]; then   # закрыли вручную: не из-за лимита ли?
-    local re="LIMIT_RE_$a"
-    if tail -c 4000 "$log" | strip_ansi | grep -Eiq "${!re}"; then probe "$a"; [ $? -eq 2 ] && res=limit; fi
+      sleep 2
+    done
+  ) &
+  watcher=$!
+  wait "$child"; rc=$?
+  kill "$watcher" 2>/dev/null || true
+  wait "$watcher" 2>/dev/null || true
+  if python3 "$RUNNER" --observe "$agent" "$logfile" "$rc"; then
+    handoff "$dir" "$agent" "переключение агента" "$logfile" "$prompt"
+    return 10
   fi
-  echo "${res:-done}|$log"
-}
-
-pick() {  # первый доступный по ORDER
-  local a r
-  for a in $ORDER; do
-    agent_enabled "$a" || continue
-    is_blocked "$a" && continue
-    if [ -s "$STATE_DIR/$a.blocked" ]; then   # пауза истекла: проверить по-настоящему
-      say "проверяю, вернулся ли лимит у $a…"; probe "$a"; r=$?
-      [ $r -eq 2 ] && { block "$a"; say "$a: лимит ещё не восстановился"; continue; }
-      unblock "$a"
-    fi
-    echo "$a"; return 0
-  done
-  return 1
+  return "$rc"
 }
 
 cmd_auto() {
-  local full=$1 d=$2 p=$3 a res cont=0 prev=""
-  say "Авто-режим в $d. Порядок: $ORDER (локальный ИИ: $LOCAL_AI). Полные права: $([ "$full" = 1 ] && echo да || echo нет)"
+  local full=$1 dir=$2 prompt=$3 a next rc order
+  order=$(python3 "$RUNNER" --order) || return
   while true; do
-    if ! a=$(pick); then
-      local t=0 b; for b in $ORDER; do agent_enabled "$b" || continue; u=$(blocked_until "$b"); { [ $t -eq 0 ] || [ "$u" -lt $t ]; } && t=$u; done
-      handoff "$d" "${prev:-авто-режим}" "все агенты на лимите, ждём до $(fmt_time "$t")" "" "$p"
-      say "Все агенты на лимите. Состояние сохранено в $d/.az/HANDOFF.md."
-      say "Жду до $(fmt_time "$t") (Ctrl+C — выйти, позже продолжите тем же ярлыком)."
-      while [ "$(now)" -lt "$t" ]; do sleep 30; done
+    next=
+    for a in $order; do
+      if [[ "$a" == qwen && "$LOCAL_OK" != 1 ]]; then continue; fi
+      if [[ "${AUTO_SWITCH:-on}" == off ]] && is_blocked "$a"; then
+        say "Configured agent $a is on cooldown"
+        return 3
+      fi
+      agent_enabled "$a" && ! is_blocked "$a" || continue
+      if [[ "$a" == qwen ]]; then
+        python3 "$RUNNER" --qwen-ready || continue
+      else
+        command -v "$a" >/dev/null || continue
+      fi
+      next=$a
+      break
+    done
+    if [[ -z "$next" ]]; then
+      say "Подходящие агенты недоступны. Повтор через 30 секунд."
+      sleep 30
       continue
     fi
-    local prompt="$p"
-    if [ $cont -eq 1 ]; then
-      prompt="Это продолжение работы: предыдущий агент ($prev) остановлен. Прочитай последнюю запись в .az/HANDOFF.md — там исходная задача, состояние git и последний вывод. Проверь git status и git diff, не повторяй уже сделанное и продолжай с места остановки."
-    fi
-    say "Запускаю $a$([ $cont -eq 1 ] && echo " (продолжение после $prev)")"
-    res=$(run_session "$a" "$full" "$d" "$prompt"); LAST_LOG=${res#*|}; res=${res%%|*}
-    case $res in
-      limit)  block "$a"; handoff "$d" "$a" "лимит (следующая попытка после $(fmt_time "$(blocked_until "$a")"))" "$LAST_LOG" "$p"
-              say "$a: лимит. Состояние сохранено, переключаюсь…"; prev=$a; cont=1 ;;
-      back:*) handoff "$d" "$a" "${res#back:} снова доступен, возвращаюсь" "$LAST_LOG" "$p"
-              say "${res#back:} снова доступен — возвращаюсь к нему"; prev=$a; cont=1 ;;
-      *)      say "$a завершён. Выход из авто-режима."; return 0 ;;
-    esac
+    say "Агент $next, проект $dir"
+    run_session "$next" "$full" "$dir" "$prompt"; rc=$?
+    [[ "$rc" == 10 && "${AUTO_SWITCH:-on}" == on ]] || return "$rc"
+    printf -v prompt '%s' "Продолжи задачу из .az/HANDOFF.md. Проверь STATE.md, ledger и git diff."
   done
 }
 
 cmd_limits() {
-  local probe_now=$1 a r
-  for a in claude codex qwen; do
-    if [ "$a" = qwen ]; then
-      if [ "$LOCAL_AI" != on ]; then echo "qwen:   выключен (локальный ИИ off)"; continue; fi
-      probe qwen && echo "qwen:   доступен ($QWEN_MODEL, локально, без лимитов)" || echo "qwen:   Ollama или модель $QWEN_MODEL недоступны"
-      continue
-    fi
-    if [ "$probe_now" = 1 ]; then
-      probe "$a"; r=$?
-      case $r in 0) unblock "$a"; echo "$a: доступен (проверено запросом)";; 2) block "$a"; echo "$a: ЛИМИТ (проверено), повтор после $(fmt_time "$(blocked_until "$a")")";; *) echo "$a: ошибка запуска (вход выполнен? сеть?)";; esac
-    elif is_blocked "$a"; then echo "$a: на паузе после лимита до $(fmt_time "$(blocked_until "$a")")"
-    else echo "$a: доступен (по последним данным)"; fi
-  done
+  python3 "$RUNNER" --status | sed -n '/^claude:/p; /^codex:/p'
+  if [[ "$1" == 1 ]]; then
+    echo "Claude auth:"
+    if command -v claude >/dev/null; then
+      timeout 12 claude auth status 2>/dev/null | python3 -c 'import json,sys; data=json.load(sys.stdin); print("authorized" if data.get("loggedIn") else "not authorized")' 2>/dev/null || echo "unknown"
+    else echo "CLI missing"; fi
+    echo "Codex auth:"
+    command -v codex >/dev/null && timeout 12 codex login status 2>&1
+  fi
+  if [[ "$LOCAL_AI" == off ]]; then echo "qwen: выключен"
+  elif python3 "$RUNNER" --qwen-ready; then echo "qwen: модель установлена"
+  else echo "qwen: Ollama или модель недоступны"; fi
 }
 
 cmd_local() {
   case "${1:-status}" in
     on)  sed -i 's/^LOCAL_AI=.*/LOCAL_AI=on                 # on: Qwen участвует в авто-режиме; off: только Claude и Codex/' "$CONF"
-         systemctl is-active --quiet ollama || sudo systemctl start ollama
          echo "Локальный ИИ включён (Qwen участвует в авто-режиме)." ;;
     off) sed -i 's/^LOCAL_AI=.*/LOCAL_AI=off                # on: Qwen участвует в авто-режиме; off: только Claude и Codex/' "$CONF"
+         if [[ "$KEEP_SERVICES" == 0 ]]; then
          for m in $(ollama ps 2>/dev/null | awk 'NR>1{print $1}'); do timeout 15 ollama stop "$m" >/dev/null 2>&1; done
          [ -x "$HOME/local-ai/ai.sh" ] && "$HOME/local-ai/ai.sh" stop >/dev/null 2>&1
-         echo "Локальный ИИ выключен: модели выгружены из памяти, работают только Claude и Codex." ;;
+         fi
+         echo "Локальный ИИ выключен для новых запусков." ;;
     *)   echo "LOCAL_AI=$LOCAL_AI"; ollama ps 2>/dev/null ;;
   esac
 }
@@ -232,22 +214,35 @@ cmd_reorg() {
 
 # ---------- разбор аргументов ----------
 sub="${1:-help}"; shift || true
-FULL=0; DIR="$HOME"; PROMPT=""; PROBE=0; POS=()
+raw_args=("$@")
+unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTHROPIC_BASE_URL DEEPSEEK_API_KEY CLAUDECODE
+FULL=0; LOCAL_OK=0; KEEP_SERVICES=0; DIR="$HOME"; PROMPT=""; PROBE=0; POS=()
 while [ $# -gt 0 ]; do
   case $1 in
     --full) FULL=1 ;; --safe) FULL=0 ;;
     --dir) DIR=$2; shift ;; --prompt) PROMPT=$2; shift ;;
     --probe) PROBE=1 ;;
+    --local-ok) LOCAL_OK=1 ;;
+    --keep-services) KEEP_SERVICES=1 ;;
     *) POS+=("$1") ;;
   esac; shift
 done
 DIR="${DIR/#\~/$HOME}"
 [ -d "$DIR" ] || { echo "Папка не найдена: $DIR"; exit 1; }
 
+if [[ "$sub" == skills ]]; then
+  exec python3 "$CENTER_ROOT/agents/skill_kit.py" "${raw_args[@]}"
+fi
 case $sub in
-  auto)   cmd_auto "$FULL" "$DIR" "$PROMPT" ;;
-  run)    a="${POS[0]:-claude}"; agent_enabled "$a" || { echo "Локальный ИИ выключен: az-agents local on"; exit 1; }
-          build_cmd "$a" "$FULL" "$PROMPT" && cd "$DIR" && exec "${CMD[@]}" ;;
+  auto)   project_lock "$DIR" && cmd_auto "$FULL" "$DIR" "$PROMPT" ;;
+  run)    a="${POS[0]:-claude}"; agent_enabled "$a" || { echo "Agent disabled in AZ AI Center settings"; exit 1; }
+          if [[ "$a" == qwen ]] && ! python3 "$RUNNER" --qwen-ready; then
+            systemctl is-active --quiet ollama || sudo -n systemctl start ollama
+            python3 "$RUNNER" --qwen-ready || { say "Ollama or $QWEN_MODEL unavailable"; exit 1; }
+          fi
+          project_lock "$DIR" && build_cmd "$a" "$FULL" "$PROMPT" &&
+            with_skills "$a" "$DIR" "$PROMPT" && cd "$DIR" && exec "${CMD[@]}" ;;
+  setting) cmd_setting "${POS[@]}" ;;
   limits) cmd_limits "$PROBE" ;;
   local)  cmd_local "${POS[0]:-status}" ;;
   reorg)  cmd_reorg "${POS[0]:-}" ;;

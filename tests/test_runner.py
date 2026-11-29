@@ -1,0 +1,127 @@
+import importlib.util
+from datetime import datetime
+import os
+import shlex
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from zoneinfo import ZoneInfo
+
+RUNNER = Path(__file__).resolve().parents[1] / "agents/runner.py"
+SPEC = importlib.util.spec_from_file_location("runner", RUNNER)
+runner = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(runner)
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        self.queue = root / "queue"
+        self.repo = root / "repo"
+        self.repo.mkdir()
+        subprocess.run(["git", "init", "-q", self.repo], check=True)
+        subprocess.run(["git", "-C", self.repo, "-c", "user.name=Test", "-c",
+                        "user.email=test@example.invalid", "commit", "-q", "--allow-empty",
+                        "-m", "init"], check=True)
+        self.env = dict(os.environ, RUNNER_HOME=str(self.queue), LOCAL_AI="on", POLL_SEC="1",
+                        CLAUDE_CMD=shlex.join(["bash", "-c",
+                            """echo "You've hit your 5-hour limit · resets 4:20am (Europe/Riga)" """]),
+                        CODEX_CMD="bash -c 'echo Error: HTTP 429; exit 1'",
+                        QWEN_CMD="bash -c 'echo ready > result'")
+        (self.queue / "pending").mkdir(parents=True)
+
+    def cli(self, *args):
+        return subprocess.run([sys.executable, RUNNER, *args], env=self.env,
+                              capture_output=True, text=True, timeout=15)
+
+    def enqueue(self, extra=""):
+        (self.queue / "pending/example.md").write_text(
+            f"REPO={self.repo}\nOUTPUT=result\n{extra}\nWork\n")
+
+    def test_real_limit_reset_timezone_even_on_zero_exit(self):
+        zone = ZoneInfo("Europe/Riga")
+        now = int(datetime(2026, 11, 29, 3, tzinfo=zone).timestamp())
+        kind, when = runner.classify(
+            ["You've hit your 5-hour limit · resets 4:20am (Europe/Riga)"], 0, now)
+        self.assertEqual(kind, "quota")
+        self.assertEqual(datetime.fromtimestamp(when, zone).strftime("%H:%M:%S"), "04:20:10")
+        self.assertEqual(runner.classify(["API Error: 429"], 1, now)[0], "quota")
+        self.assertEqual(runner.classify(["Error: HTTP 401"], 1, now)[0], "auth")
+        self.assertEqual(runner.classify(["connection refused"], 1, now)[0], "network")
+        self.assertEqual(runner.classify(["tests failed"], 1, now)[0], "execution")
+
+    def test_fallback_and_recovery_across_processes(self):
+        self.enqueue("LOCAL_OK=yes\n")
+        self.env["LOCAL_AI"] = "off"
+        self.assertEqual(self.cli("--once").returncode, 3)
+        self.assertFalse((self.repo / "result").exists())
+        self.assertTrue((self.queue / "state/claude.blocked").exists())
+        self.assertTrue((self.queue / "state/codex.blocked").exists())
+        self.env["LOCAL_AI"] = "on"
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertTrue((self.queue / "done/example.md").exists())
+        self.assertIn("DONE: qwen", (self.repo / ".az/example.ledger.md").read_text())
+        (self.queue / "done/example.md").unlink()
+        (self.queue / "state/claude.blocked").write_text("0")
+        self.env["CLAUDE_CMD"] = "bash -c 'echo recovered > result'"
+        self.enqueue("VERIFY=grep recovered result\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertEqual((self.repo / "result").read_text().strip(), "recovered")
+
+    def test_critical_task_never_falls_back_to_qwen(self):
+        self.enqueue()
+        self.assertEqual(self.cli("--once").returncode, 3)
+        self.assertFalse((self.repo / "result").exists())
+        self.assertFalse(list((self.queue / "logs").glob("*.qwen.*.log")))
+
+    def test_interrupted_task_accepts_output_only_after_reverification(self):
+        self.enqueue("AGENT=qwen\nVERIFY=grep -qx ready result\n")
+        self.env["LOCAL_AI"] = "off"
+        state = self.queue / "state"
+        state.mkdir()
+        (state / "example.attempts").write_text("1")
+        (self.repo / "result").write_text("ready\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertIn("recovered verified output", (self.repo / ".az/example.ledger.md").read_text())
+
+    def test_held_task_does_not_block_an_independent_task(self):
+        self.enqueue("AGENT=claude\n")
+        (self.queue / "state").mkdir()
+        (self.queue / "state/example.hold").touch()
+        (self.queue / "pending/next.md").write_text(
+            f"REPO={self.repo}\nORDER=qwen,codex\nLOCAL_OK=yes\nOUTPUT=result\n\nWork\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertTrue((self.queue / "pending/example.md").is_file())
+        self.assertTrue((self.queue / "done/next.md").is_file())
+        self.assertIn("DONE: qwen", (self.repo / ".az/next.ledger.md").read_text())
+
+    def test_task_dependency_is_respected(self):
+        self.enqueue("AGENT=qwen\nREQUIRES=setup\n")
+        self.assertEqual(self.cli("--once").returncode, 3)
+        (self.queue / "done/setup.md").touch()
+        self.assertEqual(self.cli("--once").returncode, 0)
+
+    def test_reviewed_script_runs_without_a_model(self):
+        script = self.repo / "smoke.sh"
+        script.write_text("#!/bin/sh\nprintf 'ready\\n' > result\n")
+        script.chmod(0o700)
+        self.enqueue("AGENT=script\nSCRIPT=smoke.sh\nVERIFY=grep -qx ready result\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertTrue((self.queue / "done/example.md").is_file())
+
+    def test_pause_and_verification_gate(self):
+        self.enqueue("AGENT=claude\nVERIFY=false\n")
+        self.env.update(CLAUDE_CMD="bash -c 'echo ready > result'", MAX_ATTEMPTS="1")
+        self.assertEqual(self.cli("pause").returncode, 0)
+        self.assertEqual(self.cli("--once").returncode, 3)
+        self.assertEqual(self.cli("resume").returncode, 0)
+        self.assertEqual(self.cli("--once").returncode, 4)
+        self.assertTrue((self.queue / "failed/example.md").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()
