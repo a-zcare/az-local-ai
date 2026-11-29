@@ -104,14 +104,14 @@ function Run-AI {
     $state.Text="Starting: $Action"
     $detail.Text="Preparing operation..."
     $progress.Visible=$true
-    
-    
+
+
 }
 function Start-App($Action,$Url,$Health) { Run-AI $Action $Url $Health }
 function Finish-Operation($message) {
     $state.Text=$message
     $progress.Visible=$false
-    
+
     $detail.Text=''
     Write-Log $message
     $script:current=$null
@@ -150,8 +150,8 @@ $timer.Add_Tick({
             if (-not $proc.Start()) { throw 'Cannot start WSL' }
             $script:current=@{Action=$action; Url=$next.Url; Health=$next.Health; Process=$proc; OutTask=$proc.StandardOutput.ReadToEndAsync(); ErrTask=$proc.StandardError.ReadToEndAsync(); Started=[datetime]::Now; Exited=$false; BrowserOpened=$false; Code=$null}
             $progress.Visible=$true
-            
-    
+
+
             Write-Log "Started $action PID=$($proc.Id)"
         }
         $op=$script:current
@@ -159,7 +159,7 @@ $timer.Add_Tick({
         $names=@($script:targets[$op.Action] | Where-Object { $_ })
         $waiting=@($names | Where-Object { if ($op.Action -eq 'stop') { -not $script:online.ContainsKey($_) -or $script:online[$_] } else { -not ($script:online[$_] -and $script:ready[$_]) } })
         $state.Text="$($op.Action) | ${elapsed}s"
-        
+
         $detail.Text=if ($waiting.Count) { 'Waiting: '+($waiting -join ', ') } else { 'Checking command completion...' }
         if (-not $op.Exited -and $op.Process.HasExited -and $op.OutTask.IsCompleted -and $op.ErrTask.IsCompleted) {
             $op.Process.WaitForExit()

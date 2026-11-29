@@ -222,6 +222,21 @@ def prepare_context(name, repo, config, prompt):
     return result.get("category"), str(path)
 
 
+def last_attempt(name, counter):
+    # Logs survive resets and restoration of older queue state.
+    latest = number(counter)
+    for path in LOGS.iterdir():
+        prefix, agent, attempt = (".." + path.stem).rsplit(".", 2)
+        if prefix == ".." + name and agent in (*AGENTS, "script") and attempt.isdecimal():
+            latest = max(latest, int(attempt))
+        elif path.name.startswith(name + "."):
+            suffix = path.name[len(name) + 1:]
+            match = re.fullmatch(r"(\d+)\.(?:recover\.)?verify\.log", suffix)
+            if match:
+                latest = max(latest, int(match[1]))
+    return latest
+
+
 def attempt_locked(path, full, lock_fd, project_fd):
     name = path.stem
     receipt = STATE / f"{name}.verified"
@@ -307,7 +322,7 @@ def attempt_locked(path, full, lock_fd, project_fd):
         break
 
     attempts = STATE / f"{name}.attempts"
-    previous = number(attempts)
+    previous = last_attempt(name, attempts)
     if not eligible and not (previous and verify):
         return "waiting"
     branch = config.get("BRANCH")

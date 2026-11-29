@@ -105,6 +105,18 @@ class QueueTests(unittest.TestCase):
         (self.queue / "done/setup.md").touch()
         self.assertEqual(self.cli("--once").returncode, 0)
 
+    def test_missing_counter_resumes_after_existing_logs(self):
+        self.enqueue("AGENT=codex\n")
+        self.env["CODEX_CMD"] = "bash -c 'echo ready > result'"
+        logs = self.queue / "logs"
+        logs.mkdir()
+        prior = logs / "example.codex.1.log"
+        prior.write_text("previous run\n")
+        (logs / "example.7.verify.log").write_text("previous verifier\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertEqual(prior.read_text(), "previous run\n")
+        self.assertTrue((logs / "example.codex.8.log").is_file())
+
     def test_cloud_task_ignores_local_context_when_disabled(self):
         self.env.update(LOCAL_AI="off", CODEX_CMD="bash -c 'echo ready > result'")
         self.enqueue("AGENT=codex\nLOCAL_CONTEXT=yes\nPUBLIC_TOPIC=python\nDOCS=missing.md\n")
