@@ -137,7 +137,8 @@ Local context reports and their source references are stored under
 results contribute allowlisted HTTPS source URLs only. Retrieved documents,
 logs and generated summaries remain advisory local artifacts. Execution
 agents receive neither retrieved text nor model-written instructions. The
-only automated inputs from classification are fixed task categories. Local
+only automated inputs from classification are fixed task categories. The Ollama
+metadata must identify installed weight blobs before documents or logs are sent. Local
 services start through the existing Local AI service controller when needed.
 Cloud execution remains available when Local AI is off or enrichment fails.
 Reindexing replaces obsolete chunks in the project's managed collection. Treat

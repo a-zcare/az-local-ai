@@ -141,7 +141,16 @@ def documents(project, names):
     return result
 
 
+def require_local_model(model):
+    info = request(11434, "/api/show", {"model": model})
+    if (info.get("remote_host") or info.get("remote_model") or
+            not re.search(r"^FROM /[^\r\n]+/blobs/sha256-[0-9a-f]{64}$",
+                          info.get("modelfile", ""), re.MULTILINE)):
+        raise ValueError("Context requires an Ollama model backed by local weights")
+
+
 def embeddings(text, keep_alive=0):
+    require_local_model(EMBEDDING)
     vectors = request(11434, "/api/embed", {"model": EMBEDDING, "input": text,
                                            "keep_alive": keep_alive}, timeout=90)["embeddings"]
     if not vectors or any(len(vector) != DIMENSIONS for vector in vectors):
@@ -190,6 +199,7 @@ def retrieve(project_key, chunks, question, directory):
 
 def advisory(model, inputs):
     ensure("model")
+    require_local_model(model)
     response = request(11434, "/api/generate", {
         "model": model, "stream": False, "think": False, "keep_alive": 0, "format": "json",
         "options": {"num_ctx": 4096, "num_predict": 256},

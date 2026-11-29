@@ -38,6 +38,13 @@ class LocalContextTests(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 local_context.documents(self.root, name)
 
+    def test_cloud_alias_is_refused_before_sending_advisory_input(self):
+        with patch.object(local_context, "ensure"), patch.object(
+                local_context, "request", return_value={"remote_model": "remote"}) as request:
+            with self.assertRaises(ValueError):
+                local_context.advisory("alias", {"task": "Private fixture"})
+        request.assert_called_once_with(11434, "/api/show", {"model": "alias"})
+
     def test_advisory_never_uses_retrieved_text_for_classification(self):
         recorded = []
 
