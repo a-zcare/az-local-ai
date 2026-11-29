@@ -681,7 +681,7 @@ class Stack:
 
     def install_teacher(self, source, archive_path):
         target = self.base / "AI-TEACHER"
-        remote = "https://github.com/a-zcare/AI-TEACHER.git"
+        remote = "https://github.com/a-zcare/az-agent-kit.git"
         if not target.exists():
             with tempfile.TemporaryDirectory(prefix=".teacher-", dir=self.base) as temp:
                 staging = Path(temp) / "checkout"
@@ -698,10 +698,10 @@ class Stack:
                     run("git", "-c", "credential.helper=", "clone", "--depth=1", remote, str(staging),
                         env=dict(self.env, GIT_TERMINAL_PROMPT="0"))
                 if not (staging / "scripts/install.py").is_file() or not (staging / "WORKFLOWS.md").is_file():
-                    raise ValueError("Select an AI Teacher repository")
+                    raise ValueError("Select an AZ Agent Kit checkout")
                 staging.rename(target)
         if not (target / "scripts/install.py").is_file() or not (target / "WORKFLOWS.md").is_file():
-            raise ValueError("Select an AI Teacher repository")
+            raise ValueError("Select an AZ Agent Kit checkout")
         run(sys.executable, str(target / "scripts/install.py"), str(self.base / "workspace"))
 
 

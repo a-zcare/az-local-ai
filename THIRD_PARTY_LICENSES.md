@@ -26,7 +26,7 @@ Components and model weights are fetched from their publishers at installation o
 | PyTorch CPU wheel | [BSD-3-Clause and bundled notices](https://github.com/pytorch/pytorch/blob/v2.15.0/LICENSE) |
 | FFmpeg and eSpeak NG | [FFmpeg legal](https://ffmpeg.org/legal.html), [eSpeak NG](https://github.com/espeak-ng/espeak-ng/blob/master/COPYING) |
 
-AI Teacher is optional. Its authorized checkout supplies its own MIT license and upstream notices. This ZIP excludes the checkout, NVIDIA binaries, container images, model weights and dependency environments.
+[AZ Agent Kit](https://github.com/a-zcare/az-agent-kit) is optional. Its authorized checkout supplies its own MIT license and upstream notices. This ZIP excludes the checkout, NVIDIA binaries, container images, model weights and dependency environments.
 
 - Leave Open WebUI branding intact under its upstream license.
 - Silero v4 Russian is licensed for noncommercial use under CC BY-NC 4.0. The downloaded model comes from Silero. The installer verifies its package before loading it. For commercial speech synthesis, select a separately licensed voice.
