@@ -18,7 +18,7 @@ FORMATS = {
 SKILL = re.compile(r"[a-z0-9][a-z0-9-]*")
 TREE = re.compile(r"\.agents/skills/([a-z0-9-]+)/SKILL\.md")
 AUTO = {"architecture": "az-architecture", "development": "az-delivery",
-        "testing": "az-testing", "documentation": "az-docs"}
+        "testing": "az-testing", "documentation": "az-docs", "routine": "az-delivery"}
 
 
 def config():
@@ -50,7 +50,7 @@ def catalog(version):
     return result
 
 
-def render(provider, project, category="", names=None, adapter=None):
+def render(provider, project, category="", names=None, adapter=None, automatic=False):
     data = config()
     if not data["enabled"] and names is None:
         return ""
@@ -60,7 +60,7 @@ def render(provider, project, category="", names=None, adapter=None):
     if names is None:
         names = data["projects"].get(str(Path(project).expanduser().resolve()), {}).get(provider)
         if names is None:
-            return ""
+            names = ["auto"] if automatic and data["versions"] else []
         if names == ["auto"]:
             names = [AUTO[category]] if category in AUTO else []
     version = data["versions"][-1] if data["versions"] else None

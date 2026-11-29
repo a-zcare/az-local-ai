@@ -105,6 +105,12 @@ class QueueTests(unittest.TestCase):
         (self.queue / "done/setup.md").touch()
         self.assertEqual(self.cli("--once").returncode, 0)
 
+    def test_cloud_task_ignores_local_context_when_disabled(self):
+        self.env.update(LOCAL_AI="off", CODEX_CMD="bash -c 'echo ready > result'")
+        self.enqueue("AGENT=codex\nLOCAL_CONTEXT=yes\nPUBLIC_TOPIC=python\nDOCS=missing.md\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertFalse((self.queue / "state/context").exists())
+
     def test_development_prefers_codex_without_explicit_order(self):
         self.enqueue("CATEGORY=development\n")
         self.env.update(CODEX_CMD="bash -c 'echo ready > result'", AGENT_ORDER="")

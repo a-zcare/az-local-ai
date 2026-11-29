@@ -116,3 +116,29 @@ For deterministic work, set `AGENT=script` and `SCRIPT=path/to/approved-script`.
 The runner executes the file directly inside the task worktree and applies the
 same completion checks. Review task scripts and verifiers before enqueueing.
 Use Git, Python or Bash in that script for repeatable local work.
+
+### Local research and project context
+
+Enable Local AI, then add any of these headers to a queue task:
+
+- `PUBLIC_TOPIC=python` requests public documentation for a topic from the
+  built-in catalog. Current topics are python, git, qdrant, ollama, docker and
+  continue. Outbound SearXNG queries come exclusively from that catalog.
+- `DOCS=README.md docs/guide.md` selects project-local Markdown, reStructuredText
+  or plain text. Each project uses its own Qdrant collection and private cache.
+  An index revision ensures that only currently selected content can be retrieved.
+- `LOCAL_CONTEXT=yes` uses Ollama Qwen for short advisories based on the task,
+  retrieved excerpts and the previous attempt's log tail, if present.
+- `SKILLS=auto` selects the reviewed Agent Kit workflow for the resulting
+  category. An explicit project/provider selection takes precedence.
+
+Local context reports and their source references are stored under
+`~/az-runner/state/context/`. The runner log points to each report. Search
+results contribute allowlisted HTTPS source URLs only. Retrieved documents,
+logs and generated summaries remain advisory local artifacts. Execution
+agents receive neither retrieved text nor model-written instructions. The
+only automated inputs from classification are fixed task categories. Local
+services start through the existing Local AI service controller when needed.
+Cloud execution remains available when Local AI is off or enrichment fails.
+Reindexing replaces obsolete chunks in the project's managed collection. Treat
+the Qdrant storage and local report directory as private project data.

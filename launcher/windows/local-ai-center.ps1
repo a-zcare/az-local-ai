@@ -513,20 +513,38 @@ function Update-AgentLamps([string]$out) {
         $queueLabel.Text = "Queue: $($job.status) $($job.task)$stage $($job.agent)$attempt$elapsed $($job.project)"
         $agentTip.SetToolTip($queueLabel, $queueLabel.Text)
     }
-    $map = @{ claude = 'Claude'; codex = 'Codex GPT' }
+    $map = @{ claude = 'Claude'; codex = 'Codex GPT'; qwen = 'Codex Qwen' }
     foreach ($k in $map.Keys) {
-        $lamp = $script:lamps[$map[$k]]; $line = ($out -split "`n" | Where-Object { $_ -match "^${k}:" } | Select-Object -First 1)
-        if (-not $line) { $lamp.ForeColor = [Drawing.Color]::Gray; $lamp.Text = "● $($map[$k]) - ?" }
-        elseif ($line -match 'retry') { $t = if ($line -match '(\d\d:\d\d)') { " " + $Matches[1] } else { '' }; $lamp.ForeColor = [Drawing.Color]::Gold; $lamp.Text = "● $($map[$k])$t"; $agentTip.SetToolTip($lamp, $line) }
-        elseif ($line -match 'available at') { $lamp.ForeColor = [Drawing.Color]::LightGreen; $lamp.Text = "● $($map[$k])"; $agentTip.SetToolTip($lamp, $line) }
-        else { $lamp.ForeColor = [Drawing.Color]::Gray; $lamp.Text = "● $($map[$k])"; $agentTip.SetToolTip($lamp, $line) }
+        $lamp = $script:lamps[$map[$k]]
+        $line = ($out -split "`n" | Where-Object { $_ -match "^${k}:" } | Select-Object -First 1)
+        $message = 'Unknown'
+        $color = [Drawing.Color]::Gray
+        if ($job.status -eq 'running' -and $job.agent -eq $k) {
+            $message = 'Running'; $color = [Drawing.Color]::LightGreen
+        } elseif ($line -match 'disabled|выключен') {
+            $message = 'Off'
+        } elseif ($line -match 'quota') {
+            $message = 'Quota'; $color = [Drawing.Color]::Gold
+        } elseif ($line -match 'auth|network') {
+            $message = $Matches[0]; $color = [Drawing.Color]::Salmon
+        } elseif ($line -match 'available at|модель установлена') {
+            $message = if ($k -eq 'qwen') { 'Ready' } else { 'Last check OK' }
+            $color = [Drawing.Color]::LightGreen
+        } elseif ($line -match 'недоступны') {
+            $message = 'Unavailable'; $color = [Drawing.Color]::Salmon
+        }
+        $lamp.ForeColor = $color
+        $lamp.Text = "● $($map[$k]) - $message"
+        $agentTip.SetToolTip($lamp, $(if ($line) { $line } else { $message }))
     }
-    $q = $script:lamps['Codex Qwen']; $line = ($out -split "`n" | Where-Object { $_ -match '^qwen:' } | Select-Object -First 1)
-    if ($line -match 'выключен') { $q.ForeColor = [Drawing.Color]::Gray; $q.Text = '● Codex Qwen - Off' }
-    elseif ($line -match 'модель установлена') { $q.ForeColor = [Drawing.Color]::LightGreen; $q.Text = '● Qwen - model found' }
-    else { $q.ForeColor = [Drawing.Color]::Salmon; $q.Text = '● Codex Qwen - no Ollama' }
-    if ($out -match 'LOCAL_AI=off') { $localAiButton.Tag = 'off'; $localAiButton.Text = 'Local AI: OFF (turn on)'; $localAiButton.BackColor = [Drawing.ColorTranslator]::FromHtml('#374151') }
-    else { $localAiButton.Tag = 'on'; $localAiButton.Text = 'Local AI: ON (turn off)'; $localAiButton.BackColor = [Drawing.ColorTranslator]::FromHtml('#166534') }
+    if ($job.holds) {
+        $holdText = ($job.holds.PSObject.Properties | ForEach-Object { "$($_.Name) $($_.Value)" }) -join "`n"
+        $agentTip.SetToolTip($queueLabel, "$($queueLabel.Text)`n$holdText")
+    }
+    $local = if ($out -match 'LOCAL_AI=on') { 'on' } elseif ($out -match 'LOCAL_AI=off') { 'off' } else { 'unknown' }
+    $localAiButton.Tag = $local
+    $localAiButton.Text = "Local AI: $($local.ToUpperInvariant())"
+    $localAiButton.BackColor = [Drawing.ColorTranslator]::FromHtml($(if ($local -eq 'on') { '#166534' } else { '#374151' }))
 }
 
 Add-Label "DIAGNOSTICS" 20 677 9
@@ -851,7 +869,17 @@ if ($SmokeTest) {
         $form.WindowState = 'Minimized'
         $hidden = -not $form.Visible
         Restore-Center
-        $script:smokePassed = $hidden -and $form.Visible
+        $pathsPassed = (Convert-ToWslPath 'C:\Work Files\Project') -eq '/mnt/c/Work Files/Project' -and
+            (Convert-ToWslPath '\\wsl.localhost\Ubuntu\home\example') -eq '/home/example' -and
+            (Convert-ToWslPath '/home/example') -eq '/home/example'
+        Update-AgentLamps ('{"status":"running","agent":"codex","task":"fixture"}' + "`nclaude: quota; retry 12:00`ncodex: unknown`nqwen: выключен`nLOCAL_AI=off")
+        $activePassed = $script:lamps['Codex GPT'].Text -match 'Running' -and
+            $script:lamps['Claude'].Text -match 'Quota' -and $script:lamps['Codex Qwen'].Text -match 'Off'
+        Update-AgentLamps ('{"status":"waiting","holds":{"fixture":"decision"}}' + "`nclaude: auth; retry 12:00`ncodex: network; retry 12:00`nqwen: модель установлена`nLOCAL_AI=on")
+        $waitingPassed = $script:lamps['Claude'].Text -match 'auth' -and
+            $script:lamps['Codex GPT'].Text -match 'network' -and $script:lamps['Codex Qwen'].Text -match 'Ready' -and
+            $agentTip.GetToolTip($queueLabel) -match 'decision'
+        $script:smokePassed = $hidden -and $form.Visible -and $pathsPassed -and $activePassed -and $waitingPassed
         $form.Close()
     })
     $smoke.Start()
@@ -859,7 +887,7 @@ if ($SmokeTest) {
 [void]$form.ShowDialog()
 if ($SmokeTest) {
     if (-not $script:smokePassed) { throw 'Minimize / restore smoke test failed' }
-    'Window opened, minimized, restored and closed' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
+    'Window opened, minimized, restored and closed. Windows/WSL path conversion and agent states passed.' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
 }
 $tray.Dispose()
 $trayMenu.Dispose()

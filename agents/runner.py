@@ -205,6 +205,23 @@ def task_attempt(path, full, lock_fd):
         return attempt_locked(path, full, lock_fd, lock.fileno())
 
 
+def prepare_context(name, repo, config, prompt):
+    from local_context import digest, prepare
+
+    directory = STATE / "context" / digest(str(repo))
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = directory / (digest(name) + ".report")
+    logs = []
+    for entry in LOGS.glob("*.log"):
+        prefix, agent, attempt = (".." + entry.stem).rsplit(".", 2)
+        if prefix == ".." + name and agent in AGENTS and attempt.isdecimal():
+            logs.append(entry)
+    prior = max(logs, key=lambda entry: entry.stat().st_mtime, default=None)
+    result = prepare(STATE, repo, config, prompt, model(), prior)
+    atomic(path, json.dumps(result | {"task": name}, ensure_ascii=False, indent=2))
+    return result.get("category"), str(path)
+
+
 def attempt_locked(path, full, lock_fd, project_fd):
     name = path.stem
     receipt = STATE / f"{name}.verified"
@@ -234,12 +251,22 @@ def attempt_locked(path, full, lock_fd, project_fd):
         raise ValueError("REQUIRES must list queue task names")
     if any(not (ROOT / "done" / f"{item}.md").is_file() for item in dependencies):
         return "waiting"
+    category = config.get("CATEGORY")
+    context_path = None
+    if agent_enabled("qwen") and (config.get("LOCAL_CONTEXT") == "yes" or
+                                  config.get("PUBLIC_TOPIC") or config.get("DOCS")):
+        heartbeat("preparing context", task=name, project=str(repo))
+        try:
+            suggested, context_path = prepare_context(name, repo, config, prompt)
+        except (OSError, ValueError) as error:
+            log(f"{name}: local context unavailable ({type(error).__name__})")
+        else:
+            category = category or suggested
     override_order = config.get("ORDER") or local_config("AGENT_ORDER", "")
     order = [target] if target != "auto" else agent_order(override_order or ",".join(AGENTS))
     allowed_qwen = target == "qwen" or (
         config.get("LOCAL_OK") == "yes" and config.get("CRITICAL") != "yes")
     if target == "auto" and not override_order:
-        category = config.get("CATEGORY")
         preferred = {"architecture": "claude", "development": "codex",
                      "testing": "codex", "routine": "qwen"}.get(category)
         if preferred in order:
@@ -263,8 +290,17 @@ def attempt_locked(path, full, lock_fd, project_fd):
             continue
         argv = [str(script)] if deterministic else command(candidate, full)
         if candidate == "qwen" and not os.getenv("QWEN_CMD"):
-            if not shutil.which("codex") or not qwen_ready():
+            if not shutil.which("codex"):
                 continue
+            if not qwen_ready():
+                from local_context import ensure
+                try:
+                    ensure("model")
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    atomic(STATE / f"{name}.qwen.retry", now + 120)
+                    continue
+                if not qwen_ready():
+                    continue
         elif not shutil.which(argv[0]):
             continue
         eligible.append(candidate)
@@ -314,12 +350,14 @@ def attempt_locked(path, full, lock_fd, project_fd):
     agent = eligible[0]
     attempt = previous + 1
     from skill_kit import render
-    skill_context = "" if deterministic else render(agent, repo, config.get("CATEGORY", ""))
+    skill_context = "" if deterministic else render(agent, repo, category or "", automatic=config.get("SKILLS") == "auto")
     atomic(attempts, attempt)
     logfile = LOGS / f"{name}.{agent}.{attempt}.log"
     heartbeat("running", task=name, project=str(repo), agent=agent, attempt=attempt,
-              stage=config.get("STAGE", name), started_at=int(time.time()), log=str(logfile))
+              stage=config.get("STAGE", name), started_at=int(time.time()), log=str(logfile), context=context_path)
     log(f"{name}: {agent}, attempt {attempt}, {repo}")
+    if context_path:
+        log(f"{name}: local advisory context {context_path}")
     full_prompt = (
         f"Continue the existing task. Read STATE.md, .az/HANDOFF.md and {ledger} if present. "
         "Inspect git status and git diff; preserve existing work and do not repeat completed steps. "
