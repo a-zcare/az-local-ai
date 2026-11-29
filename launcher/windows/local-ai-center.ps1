@@ -404,7 +404,7 @@ Add-Button "Queue and logs" 434 622 196 "#374151" {
     $items = [ordered]@{
         'Start / attach' = '"$HOME/az-runner/start.sh"'
         'Status and recent logs' = '"$HOME/az-runner/az-agent-runner.sh" --status && tail -n 35 "$HOME/az-runner/logs/runner.log" && read -rp "Enter to close"'
-        'Stop runner' = 'tmux send-keys -t "=${AZ_TMUX_SESSION:-az}" C-c'
+        'Stop runner' = '"$HOME/az-runner/start.sh" --stop'
         'Pause after active attempt' = '"$HOME/az-runner/az-agent-runner.sh" pause'
         'Retry a failed task' = 'ls "$HOME/az-runner/failed"; read -rp "Task name (without .md): " task && "$HOME/az-runner/az-agent-runner.sh" retry --task "$task"; read -rp "Enter to close"'
         'Resume queue' = '"$HOME/az-runner/az-agent-runner.sh" resume && "$HOME/az-runner/start.sh"'

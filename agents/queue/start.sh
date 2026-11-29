@@ -2,6 +2,10 @@
 set -euo pipefail
 root="${RUNNER_HOME:-$HOME/az-runner}"
 session="${AZ_TMUX_SESSION:-az}"
+if [[ "${1:-}" == --stop ]]; then
+  if ! tmux has-session -t "=$session" 2>/dev/null; then exit 0; fi
+  exec tmux send-keys -t "=$session:0.0" C-c
+fi
 detach=0
 if [[ "${1:-}" == --detach ]]; then detach=1; shift; fi
 printf -v cmd '%q ' env "RUNNER_HOME=$root" "$root/.run-inner.sh" "$@"

@@ -68,7 +68,7 @@ Keep queue definitions private and review them before resuming. `VERIFY` is a
 shell command run under the queue owner's WSL account.
 
 `~/az-runner/start.sh --detach` starts the queue and stays active after its
-terminal detaches while WSL is running. `tmux send-keys -t '=az' C-c` interrupts
+terminal detaches while WSL is running. `~/az-runner/start.sh --stop` interrupts
 the current attempt, preserving the queue and Git worktree. Start again after a
 WSL or Windows restart. The runner rechecks interrupted attempts with a
 configured verifier. Use a verifier that can distinguish fresh, complete work
