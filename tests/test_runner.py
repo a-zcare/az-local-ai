@@ -121,6 +121,21 @@ class QueueTests(unittest.TestCase):
         self.assertIn("explicitly named private repositories", prompt)
         self.assertIn("Never change visibility or permissions", prompt)
 
+    def test_approved_publication_needs_full_rights_and_keeps_existing_repos_safe(self):
+        self.env["CODEX_CMD"] = shlex.join(["bash", "-c", 'printf %s "$0" > result'])
+        self.enqueue("AGENT=codex\nREMOTE=approved\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertIn("Do not push", (self.repo / "result").read_text())
+
+    def test_approved_publication_with_full_rights_names_only_owner_approved_operations(self):
+        self.env["CODEX_CMD"] = shlex.join(["bash", "-c", 'printf %s "$0" > result'])
+        self.enqueue("AGENT=codex\nREMOTE=approved\n")
+        self.assertEqual(self.cli("--once", "--full").returncode, 0)
+        prompt = (self.repo / "result").read_text()
+        self.assertIn("owner-approved remote operations", prompt)
+        self.assertIn("of existing repositories", prompt)
+        self.assertNotIn("Do not push", prompt)
+
     def test_missing_counter_resumes_after_existing_logs(self):
         self.enqueue("AGENT=codex\n")
         self.env["CODEX_CMD"] = "bash -c 'echo ready > result'"

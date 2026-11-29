@@ -374,17 +374,28 @@ def attempt_locked(path, full, lock_fd, project_fd):
     if context_path:
         log(f"{name}: local advisory context {context_path}")
     remote = "Do not push or alter remote state."
+    never = "Never change visibility or permissions, rewrite history, deploy, or expose secrets."
     if full and agent in ("claude", "codex") and config.get("REMOTE") == "private":
         remote = (
             "You may perform only the operator-approved operations on explicitly named private "
             "repositories in this task, after verifying access, privacy, licenses and required checks."
         )
+    elif full and agent in ("claude", "codex") and config.get("REMOTE") == "approved":
+        # Owner-approved publication: only the operations the task names and DECISIONS.md records.
+        remote = (
+            "You may perform only the owner-approved remote operations that this task lists and that "
+            "DECISIONS.md records as approved by the owner, including creating the named repositories "
+            "and publishing the named GitHub Pages sites, after verifying privacy, licenses, required "
+            "checks and a tested rollback."
+        )
+        never = ("Never change visibility or permissions of existing repositories, rewrite history, "
+                 "force push, delete repositories or branches, or expose secrets.")
     result_requirement = f"Write the required task result to {output}. " if output else ""
     full_prompt = (
         f"Continue the existing task. Read STATE.md, .az/HANDOFF.md and {ledger} if present. "
         "Inspect git status and git diff; preserve existing work and do not repeat completed steps. "
         f"Record completed steps as DONE entries in {ledger} and update the handoff. "
-        f"{remote} Never change visibility or permissions, rewrite history, deploy, or expose secrets. "
+        f"{remote} {never} "
         f"{result_requirement}Use defensive static review and existing functional tests only.\n\n" + prompt
     )
     if skill_context:
