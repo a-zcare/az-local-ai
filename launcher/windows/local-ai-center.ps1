@@ -89,7 +89,10 @@ function Run-AI {
     param([string]$Action,[string]$Url='', [string]$Health='')
     if ($Action -eq 'dev') {
         if ($script:sessions.ContainsKey('Aider') -and -not $script:sessions['Aider'].HasExited) { return }
-        $script:sessions['Aider'] = Start-Process wsl.exe -PassThru -ArgumentList '-- bash -lc "~/local-ai/ai.sh dev"'
+        $project = Convert-ToWslPath $agentDir.Text.Trim()
+        if (-not $project) { $project = '~/local-ai/workspace' }
+        $backend = $script:azAgents + ' aider --dir ' + (Quote-Bash $project)
+        $script:sessions['Aider'] = Start-Process wsl.exe -PassThru -ArgumentList (Join-Args @('--exec','/bin/bash','-lc',$backend))
         return
     }
     if ($Action -eq 'images') { $Action='images-async' }
@@ -273,10 +276,11 @@ Add-Button "Aider - Developer" 434 322 196 "#374151" {
 }
 
 Add-Button "VS Code - Continue" 20 362 196 "#374151" {
-    Start-Process wsl.exe -WindowStyle Hidden -ArgumentList @(
-        "--","bash","-lc",
-        '"cd ~/local-ai/workspace && code ."'
-    )
+    $project = Convert-ToWslPath $agentDir.Text.Trim()
+    if (-not $project) { $project = '~/local-ai/workspace' }
+    $backend = 'cd ' + (Quote-Bash $project) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .'
+    if ($project -like '~/*') { $backend = 'cd "$HOME"/' + (Quote-Bash $project.Substring(2)) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .' }
+    Start-InWsl 'Continue' $backend
 }
 
 Add-Button "n8n - Automation" 227 362 196 "#374151" {

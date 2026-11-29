@@ -105,6 +105,13 @@ class QueueTests(unittest.TestCase):
         (self.queue / "done/setup.md").touch()
         self.assertEqual(self.cli("--once").returncode, 0)
 
+    def test_development_prefers_codex_without_explicit_order(self):
+        self.enqueue("CATEGORY=development\n")
+        self.env.update(CODEX_CMD="bash -c 'echo ready > result'", AGENT_ORDER="")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        self.assertIn("DONE: codex", (self.repo / ".az/example.ledger.md").read_text())
+        self.assertFalse((self.queue / "state/claude.blocked").exists())
+
     def test_reviewed_script_runs_without_a_model(self):
         script = self.repo / "smoke.sh"
         script.write_text("#!/bin/sh\nprintf 'ready\\n' > result\n")

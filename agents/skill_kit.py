@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Select reviewed AI-TEACHER instructions from a separate local Git checkout."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "az-agents/skills.json"
@@ -52,7 +54,7 @@ def render(provider, project, category="", names=None, adapter=None):
     data = config()
     if not data["enabled"] and names is None:
         return ""
-    mode = adapter or FORMATS.get(provider)
+    mode = adapter or data.get("adapters", {}).get(provider) or FORMATS.get(provider)
     if mode not in set(FORMATS.values()):
         raise ValueError(f"Unsupported adapter for {provider}")
     if names is None:
@@ -85,10 +87,43 @@ def render(provider, project, category="", names=None, adapter=None):
     return result
 
 
+def continue_rule(data, project, instructions):
+    project = project.expanduser().resolve()
+    if not project.is_dir():
+        raise ValueError("Continue requires an existing project directory")
+    target = project / ".continue/rules/az-agent-kit.md"
+    if target.resolve() != target:
+        raise ValueError(f"Symbolic links are unsupported for {target}")
+    managed = data.setdefault("continue_rules", {})
+    key = str(project)
+    if target.exists() and hashlib.sha256(target.read_bytes()).hexdigest() != managed.get(key):
+        if not instructions and key not in managed:
+            return
+        raise ValueError(f"Continue rule has local changes: {target}")
+    if instructions:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=target.parent, delete=False) as out:
+            body = instructions.encode("utf-8")
+            out.write(body)
+        Path(out.name).replace(target)
+        managed[key] = hashlib.sha256(body).hexdigest()
+    else:
+        target.unlink(missing_ok=True)
+        managed.pop(key, None)
+
+
+def clear_continue_rules(data):
+    for project in list(data.get("continue_rules", {})):
+        try:
+            continue_rule(data, Path(project), "")
+        except ValueError as error:
+            print(f"Kept local rule: {error}", file=sys.stderr)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "update", "remove", "enable", "disable",
-                                          "rollback", "status", "select", "preview", "custom", "license"))
+                                          "rollback", "status", "select", "preview", "custom", "license", "apply-continue"))
     parser.add_argument("--source", type=Path)
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument("--project", type=Path, default=Path.cwd())
@@ -119,10 +154,13 @@ def main():
                 raise ValueError("No prior revision")
             versions.pop()
         elif args.action == "remove":
+            clear_continue_rules(data)
             versions.clear()
             data["enabled"] = False
         elif args.action in ("enable", "disable"):
             data["enabled"] = args.action == "enable"
+            if not data["enabled"]:
+                clear_continue_rules(data)
         elif args.action == "status":
             print(json.dumps(data | {"available": sorted(catalog(versions[-1])) if versions else [],
                                      "adapters": FORMATS}, indent=2, ensure_ascii=False))
@@ -136,10 +174,17 @@ def main():
         elif args.action == "preview":
             print(render(args.provider, args.project, args.category, args.skill, args.adapter))
             return
+        elif args.action == "apply-continue":
+            continue_rule(data, args.project, render("continue", args.project, args.category))
         elif args.action == "select":
+            adapter = args.adapter or data.get("adapters", {}).get(args.provider) or FORMATS.get(args.provider)
+            if adapter is None:
+                raise ValueError(f"Specify an adapter for {args.provider}")
             if args.skill != ["auto"]:
-                render(args.provider, args.project, names=args.skill or [], adapter=args.adapter)
+                render(args.provider, args.project, names=args.skill or [], adapter=adapter)
             data["projects"].setdefault(str(args.project.expanduser().resolve()), {})[args.provider] = args.skill or []
+            if args.adapter:
+                data.setdefault("adapters", {})[args.provider] = adapter
         elif args.action == "custom":
             if not (args.skill and len(args.skill) == 1 and SKILL.fullmatch(args.skill[0])
                     and args.file and args.file.is_file() and args.license_file

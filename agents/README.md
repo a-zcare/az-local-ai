@@ -59,8 +59,9 @@ DeepSeek предусмотрен как отдельный пример для 
 
 Use `az-agents setting AGENT_ORDER codex,claude,qwen` to set a default order, or set
 `ORDER=codex,claude` on a queue task. Set `AGENT=claude`, `AGENT=codex`, or
-`AGENT=qwen` to pin a task. `CATEGORY=routine` prioritizes Qwen when the task
-also declares `LOCAL_OK=yes`. `CRITICAL=yes` prevents local fallback. Use
+`AGENT=qwen` to pin a task. Without an explicit order, the task category
+can prefer Claude for architecture, Codex for development and testing, and Qwen
+for routine work when the task also declares `LOCAL_OK=yes`. `CRITICAL=yes` prevents local fallback. Use
 `REQUIRES=first-task second-task` to wait for explicit predecessors. A file
 `state/<task>.hold` holds that task while the runner checks the rest of the queue.
 Keep queue definitions private and review them before resuming. `VERIFY` is a
@@ -96,9 +97,14 @@ Selection with `--skill auto` uses the task's `CATEGORY` for architecture,
 development, testing and documentation. Use repeated `--skill` flags for an
 explicit set. Claude, Codex GPT and Codex Qwen receive project instructions only
 when a selection is active. Ollama callers can use the prompt preview.
-Export the Aider preview as a Markdown file and pass it with `aider --read`.
-Export the Continue preview under a project’s `.continue/rules/` directory and
-remove it when you no longer want that exported rule applied.
+Launch Aider as `az-agents aider --dir /path/to/project` to pass the selected
+instructions as a temporary read-only conventions file. The Windows button uses
+the same command. Continue's Windows button writes the selected rule through
+`az-agents skills apply-continue --project /path/to/project` before opening VS
+Code. It preserves manually edited rules. Disable or remove the kit to clean up
+unmodified generated rules. Continue rule updates apply the next time you open a
+project through the launcher. Future provider names can register a supported
+adapter via `select --provider <name> --adapter <format>`.
 
 Only regular, committed `.agents/skills/*/SKILL.md` files enter the upstream
 catalog. The kit reads their text and root license without loading upstream

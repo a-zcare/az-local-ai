@@ -234,12 +234,17 @@ def attempt_locked(path, full, lock_fd, project_fd):
         raise ValueError("REQUIRES must list queue task names")
     if any(not (ROOT / "done" / f"{item}.md").is_file() for item in dependencies):
         return "waiting"
-    order = [target] if target != "auto" else agent_order(
-        config.get("ORDER", local_config("AGENT_ORDER", ",".join(AGENTS))))
+    override_order = config.get("ORDER") or local_config("AGENT_ORDER", "")
+    order = [target] if target != "auto" else agent_order(override_order or ",".join(AGENTS))
     allowed_qwen = target == "qwen" or (
         config.get("LOCAL_OK") == "yes" and config.get("CRITICAL") != "yes")
-    if config.get("CATEGORY") == "routine" and target == "auto" and allowed_qwen and "qwen" in order:
-        order = ["qwen", *(agent for agent in order if agent != "qwen")]
+    if target == "auto" and not override_order:
+        category = config.get("CATEGORY")
+        preferred = {"architecture": "claude", "development": "codex",
+                     "testing": "codex", "routine": "qwen"}.get(category)
+        if preferred in order:
+            order.remove(preferred)
+            order.insert(0, preferred)
     allowed = ["script"] if deterministic else [
         a for a in order if agent_enabled(a) and (a != "qwen" or allowed_qwen)]
     if deterministic:
@@ -367,7 +372,10 @@ def observe(agent, kind, retry, reset):
 
 def status():
     raw = read(STATE / "current.json", "{}")
-    current = json.loads(raw)
+    try:
+        current = json.loads(raw)
+    except ValueError:
+        current = {"status": "unknown"}
     with (STATE / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -488,7 +496,12 @@ def main():
                     if (STATE / "paused").exists():
                         break
                 else:
-                    heartbeat("waiting", tasks=[path.stem for path in pending])
+                    remaining = [path.stem for path in pending if path.is_file()]
+                    if not remaining:
+                        continue
+                    holds = {name: reason for name in remaining
+                             if (reason := read(STATE / f"{name}.hold"))}
+                    heartbeat("waiting", tasks=remaining, holds=holds)
                     if args.once:
                         return 3
                     time.sleep(POLL)

@@ -205,6 +205,25 @@ cmd_local() {
   esac
 }
 
+cmd_aider() {
+  local dir="$1" instructions
+  project_lock "$dir" || return
+  instructions=$(python3 "$CENTER_ROOT/agents/skill_kit.py" preview --project "$dir" --provider aider) || return
+  systemctl is-active --quiet ollama || sudo -n systemctl start ollama || return
+  cd "$dir" || return
+  export OLLAMA_API_BASE=http://127.0.0.1:11434
+  if [[ -z "$instructions" ]]; then
+    exec aider --model "ollama_chat/$QWEN_MODEL" --no-git
+  fi
+  local file
+  file=$(mktemp --suffix=.md) || return
+  printf '%s\n' "$instructions" > "$file"
+  aider --model "ollama_chat/$QWEN_MODEL" --no-git --read "$file"
+  local rc=$?
+  rm -f "$file"
+  return "$rc"
+}
+
 cmd_reorg() {
   local r="$HOME/az-runner"
   [ -x "$r/az-agent-runner.sh" ] || { echo "runner не установлен в $r"; return 1; }
@@ -242,6 +261,7 @@ case $sub in
           fi
           project_lock "$DIR" && build_cmd "$a" "$FULL" "$PROMPT" &&
             with_skills "$a" "$DIR" "$PROMPT" && cd "$DIR" && exec "${CMD[@]}" ;;
+  aider) cmd_aider "$DIR" ;;
   setting) cmd_setting "${POS[@]}" ;;
   limits) cmd_limits "$PROBE" ;;
   local)  cmd_local "${POS[0]:-status}" ;;
