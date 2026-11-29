@@ -10,7 +10,7 @@ count = 0
 folders = [
     "scripts", "installer", "configs",
     "models", "integrations", "launcher",
-    "workflows", "tests"
+    "workflows", "release", "tests"
 ]
 
 files = [root / "install.sh"]
