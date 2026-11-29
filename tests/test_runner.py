@@ -105,6 +105,22 @@ class QueueTests(unittest.TestCase):
         (self.queue / "done/setup.md").touch()
         self.assertEqual(self.cli("--once").returncode, 0)
 
+    def test_remote_allowance_is_explicit_and_requires_full_rights(self):
+        self.env["CODEX_CMD"] = shlex.join(["bash", "-c", 'printf %s "$0" > result'])
+        self.enqueue("AGENT=codex\nREMOTE=private\n")
+        self.assertEqual(self.cli("--once").returncode, 0)
+        prompt = (self.repo / "result").read_text()
+        self.assertIn("Do not push", prompt)
+        self.assertIn(str(self.repo / "result"), prompt)
+
+    def test_full_rights_remote_allowance_is_limited_to_the_named_private_task(self):
+        self.env["CODEX_CMD"] = shlex.join(["bash", "-c", 'printf %s "$0" > result'])
+        self.enqueue("AGENT=codex\nREMOTE=private\n")
+        self.assertEqual(self.cli("--once", "--full").returncode, 0)
+        prompt = (self.repo / "result").read_text()
+        self.assertIn("explicitly named private repositories", prompt)
+        self.assertIn("Never change visibility or permissions", prompt)
+
     def test_missing_counter_resumes_after_existing_logs(self):
         self.enqueue("AGENT=codex\n")
         self.env["CODEX_CMD"] = "bash -c 'echo ready > result'"

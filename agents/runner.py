@@ -373,12 +373,19 @@ def attempt_locked(path, full, lock_fd, project_fd):
     log(f"{name}: {agent}, attempt {attempt}, {repo}")
     if context_path:
         log(f"{name}: local advisory context {context_path}")
+    remote = "Do not push or alter remote state."
+    if full and agent in ("claude", "codex") and config.get("REMOTE") == "private":
+        remote = (
+            "You may perform only the operator-approved operations on explicitly named private "
+            "repositories in this task, after verifying access, privacy, licenses and required checks."
+        )
+    result_requirement = f"Write the required task result to {output}. " if output else ""
     full_prompt = (
         f"Continue the existing task. Read STATE.md, .az/HANDOFF.md and {ledger} if present. "
         "Inspect git status and git diff; preserve existing work and do not repeat completed steps. "
         f"Record completed steps as DONE entries in {ledger} and update the handoff. "
-        "Do not push, alter remote state or permissions, rewrite history, deploy, or expose secrets. "
-        "Use defensive static review and existing functional tests only.\n\n" + prompt
+        f"{remote} Never change visibility or permissions, rewrite history, deploy, or expose secrets. "
+        f"{result_requirement}Use defensive static review and existing functional tests only.\n\n" + prompt
     )
     if skill_context:
         full_prompt += "\n\nOptional project guidance:\n" + skill_context
