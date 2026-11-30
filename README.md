@@ -15,7 +15,7 @@ Download the installer ZIP and SHA256 file, verify the checksum, extract the arc
 | Full | Developer and Creative, plus n8n, PaddleOCR and Docling |
 | Custom | Select components individually |
 
-AI Teacher can be added to any profile. It is a Codex skills toolkit. Select your authorized checkout when its GitHub repository requires authentication. Codex GPT uses official OpenAI sign-in. Codex Qwen uses the local Ollama Responses API in a separate Codex home.
+[AZ Agent Kit](https://github.com/a-zcare/az-agent-kit) can be added to any profile via **AI Teacher**. Select a local Git checkout in setup. Access to the checkout is required when cloning a private source. Codex GPT uses official OpenAI sign-in. Codex Qwen uses the local Ollama Responses API in a separate Codex home.
 
 Ollama supports Auto, GPU and CPU modes. Auto verifies NVIDIA CUDA inference in WSL2 and falls back to CPU if it fails. AMD and Intel graphics are displayed and use CPU inference in this release. ComfyUI can use an available WSL CUDA device. Video generation is experimental and requires the Wan model pack. See the [installation guide](INSTALL.md) and [release readiness report](RELEASE_READINESS.md) for the verified scope.
 
