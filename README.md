@@ -48,6 +48,13 @@ The legacy **Install-LocalAI.cmd** is for the 0.1.0-alpha stack with its own WSL
 
 **Preview: AZ AI Center (new).** A web launcher for Windows and Linux is available in [launcher/web](launcher/web/README.md). It installs next to the classic window with `launcher/web/install.sh` and does not change it.
 
+## Runner in the web launcher
+
+Open **Task queues** to see the available runners, control one queue, follow its log and
+inspect observed timing and quota events. **New task** previews the Markdown before adding
+it to `pending/`. **Plans** and **Scenarios** preview work before it is queued. You can detach
+the section from the sidebar. [Runner controls, configuration and data sources](launcher/web/README.md#runner)
+
 ## Update or remove
 
 Close AZ AI Center from its tray menu. Run `bash install.sh` from the verified release you want to install. Existing agent settings, skills, queue, Windows settings and optional stack data are kept. To roll back, rerun the previous release installer. Windows program files are also backed up in the app directory on update.

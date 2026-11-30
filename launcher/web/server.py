@@ -53,10 +53,14 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-18a4"
+VERSION = "0.1.0-18"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
+RUNNER_READ = {"details", "stats", "catalog", "scenario-load"}
+RUNNER_WRITE = {"start", "stop", "pause", "resume", "retry", "task-preview", "task-add",
+                "plan-preview", "plan-confirm", "scenario-save", "queue-pause", "queue-resume",
+                "queue-priority", "queue-move", "queue-dependencies", "handoff", "answer"}
 
 
 def write_private(path, text):
@@ -96,12 +100,13 @@ def agent_cli(*args):
     return ["env", f"AZ_CENTER_ROOT={CENTER_ROOT}", "bash", command, *args]
 
 
-def az_agents(*args, timeout=30, env=None):
-    with subprocess.Popen(agent_cli(*args), env=os.environ | (env or {}), stdin=subprocess.DEVNULL,
+def az_agents(*args, timeout=30, env=None, input_text=None):
+    with subprocess.Popen(agent_cli(*args), env=os.environ | (env or {}),
+                          stdin=subprocess.DEVNULL if input_text is None else subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
                           text=True, errors="replace") as proc:
         try:
-            out, err = proc.communicate(timeout=timeout)
+            out, err = proc.communicate(input=input_text, timeout=timeout)
             return proc.returncode, out, err
         except subprocess.TimeoutExpired:
             try:
@@ -186,6 +191,24 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("JSON object expected")
         return data
 
+    def runner_command(self, action, data):
+        runner = data.get("runner")
+        home = next((home for home in parity.runner_homes() if str(home) == runner), None)
+        if home is None:
+            return HTTPStatus.BAD_REQUEST, {"error": "Select an available runner."}
+        if action in ("task-preview", "task-add", "plan-preview"):
+            folder = parity.field(data, "folder")
+            data["folder"] = parity.desktop.project_path(folder)
+        primary = Path(os.getenv("RUNNER_HOME", Path.home() / "az-runner")).expanduser().resolve()
+        env = {"RUNNER_HOME": str(home), "AZ_RUNNER_PRIMARY": str(primary)}
+        rc, out, err = az_agents("runner-window", action, env=env, input_text=json.dumps(data, ensure_ascii=False),
+                                 timeout=650 if action == "plan-preview" and data.get("model") is True else 30)
+        try:
+            body = self.parse(out)
+        except ValueError:
+            return HTTPStatus.BAD_GATEWAY, {"error": err.strip()[-2000:] or "Invalid runner response."}
+        return (HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST), body
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -208,6 +231,19 @@ class Handler(BaseHTTPRequestHandler):
             if url.path.startswith("/api/"):
                 return self.send(HTTPStatus.UNAUTHORIZED, {"error": "token required"})
             return self.send(HTTPStatus.UNAUTHORIZED, self.denied_page(), "text/html; charset=utf-8")
+        if url.path.startswith("/api/runner-window/"):
+            action = url.path.removeprefix("/api/runner-window/")
+            if action not in RUNNER_READ:
+                return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            if not settings.load_ui(UI_FILE)["sections"]["runner"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Runner is disabled in Settings."})
+            data = {key: values[0] for key, values in query.items()}
+            data["attempt"] = data.get("attempt") == "true"
+            try:
+                code, body = self.runner_command(action, data)
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
+            return self.send(code, body)
         if url.path == "/api/status":
             return self.send(HTTPStatus.OK, self.server.status.get())
         if url.path == "/api/ui":
@@ -265,6 +301,32 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError) as error:
             return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
         ui = settings.load_ui(UI_FILE)
+        if path.startswith("/api/runner-window/") and self.command == "POST":
+            action = path.removeprefix("/api/runner-window/")
+            if action not in RUNNER_WRITE:
+                return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            if not ui["sections"]["runner"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Runner is disabled in Settings."})
+            if action in ("pause", "resume") and not ui["features"]["runnerPause"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Runner pause is disabled in Settings."})
+            # Previews and scenario edits can run without blocking Stop all.
+            independent = action in ("task-preview", "plan-preview", "scenario-save")
+            lock = self.server.runner_draft_lock if independent else self.server.session_lock
+            if not lock.acquire(blocking=False):
+                return self.send(HTTPStatus.CONFLICT, {"error": "A Runner or session action is in progress."})
+            try:
+                if not independent and session_phase() is not None:
+                    return self.send(HTTPStatus.CONFLICT, {"error": "Restore the saved session first."})
+                code, body = self.runner_command(action, data)
+            except ValueError as error:
+                code, body = HTTPStatus.BAD_REQUEST, {"error": str(error)}
+            except (OSError, subprocess.SubprocessError) as error:
+                code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
+            finally:
+                if not independent:
+                    self.server.status.stamp = 0.0
+                lock.release()
+            return self.send(code, body)
         if path in ("/api/ui", "/api/settings/roles") and self.command == "PUT":
             try:
                 with self.server.settings_lock:
@@ -381,6 +443,7 @@ class Server(ThreadingHTTPServer):
         self.status = StatusCache()
         self.settings_lock = threading.Lock()
         self.session_lock = threading.Lock()
+        self.runner_draft_lock = threading.Lock()
         self.action_locks = {group: threading.Lock() for group in ("agent", "skills", "accounts", "desktop")}
         self.action_locks.update(stack=self.session_lock, runner=self.session_lock)
 

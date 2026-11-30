@@ -5,6 +5,7 @@ A plan is JSON in ``RUNNER_HOME/plans/<id>.json``. It becomes runner tasks only
 after the user confirms it, and every task keeps the existing pending format
 (REPO/AGENT/OUTPUT/VERIFY headers) plus optional ROLE/EXECUTOR/REQUIRES lines.
 """
+from contextlib import ExitStack
 from datetime import datetime
 import json
 import os
@@ -12,6 +13,7 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
+import tempfile
 import time
 
 import executors
@@ -392,36 +394,53 @@ def render_task(document, task):
 def confirm(root, ident):
     """Turn a confirmed plan into pending/*.md and register order and priority."""
     root = Path(root)
+    if not PLAN_ID.fullmatch(ident or ""):
+        raise PlanError("invalid plan id")
+    with handoff.task_lock(root, f"plan:{ident}"):
+        return confirm_locked(root, ident)
+
+
+def confirm_locked(root, ident):
     document = load_plan(root, ident)
     if document["status"] != "draft":
         raise PlanError(f"plan {ident} is already {document['status']}")
-    normalise(document["plan"], document.get("allow_weak", False))  # re-check after edits
+    normalise(document["plan"], document.get("allow_weak", False))
     pending = root / "pending"
     pending.mkdir(parents=True, exist_ok=True)
     names = [task_name(document, task) for task in document["tasks"]]
-    for name in names:
-        for folder in ("pending", "done", "failed"):
-            if (root / folder / f"{name}.md").exists():
-                raise PlanError(f"task {name} already exists in {folder}/")
-    written = []
-    try:
-        for task, name in zip(document["tasks"], names):
-            target = pending / f"{name}.md"
-            with target.open("x", encoding="utf-8") as stream:
-                stream.write(render_task(document, task))
-            written.append(target)
-    except OSError:
-        for path in written:
-            path.unlink(missing_ok=True)
-        raise
-    for task, name in zip(document["tasks"], names):
-        queue_state.record(root, name, status="pending", priority=task["priority"], role=task["role"],
-                           executor=task["executor"], attempt=0, plan=document["id"],
-                           next_step="waiting for dependencies" if task["depends_on"] else "ready")
+    path = plans_dir(root) / f"{ident}.json"
     document["status"] = "queued"
     document["queued_at"] = datetime.now().strftime("%Y%m%d-%H%M%S")
-    path = plans_dir(root) / f"{ident}.json"
-    temp = path.with_name(f".{path.name}.{os.getpid()}")
-    temp.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temp.replace(path)
+    written = []
+    with ExitStack() as locks, tempfile.TemporaryDirectory(prefix=".plan-", dir=pending) as staging:
+        staging = Path(staging)
+        for name in sorted(names):
+            locks.enter_context(handoff.task_lock(root, name))
+            for folder in ("pending", "done", "failed"):
+                if (root / folder / f"{name}.md").exists():
+                    raise PlanError(f"task {name} already exists in {folder}/")
+        for task, name in zip(document["tasks"], names):
+            (staging / f"{name}.md").write_text(render_task(document, task), encoding="utf-8")
+        temp = path.with_name(f".{path.name}.{os.getpid()}")
+        try:
+            temp.write_text(json.dumps(document, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            with queue_state.transaction(root) as data:
+                for task, name in zip(document["tasks"], names):
+                    target = pending / f"{name}.md"
+                    os.link(staging / target.name, target)
+                    written.append(target)
+                    data["tasks"][name] = {
+                        "status": "pending", "priority": task["priority"], "role": task["role"],
+                        "executor": task["executor"], "attempt": 0, "plan": ident,
+                        "next_step": "waiting for dependencies" if task["depends_on"] else "ready",
+                        "updated_at": queue_state.iso(time.time()),
+                    }
+                    if name not in data["order"]:
+                        data["order"].append(name)
+            temp.replace(path)
+        except OSError:
+            for target in written:
+                target.unlink(missing_ok=True)
+            temp.unlink(missing_ok=True)
+            raise
     return names

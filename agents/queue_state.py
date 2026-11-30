@@ -188,7 +188,7 @@ def answer(root, name, approve):
 
 def questions(root, include_closed=False):
     items = []
-    for path in sorted(inbox_dir(root).glob("*.json")):
+    for path in sorted((Path(root) / "inbox").glob("*.json")):
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except ValueError:

@@ -143,7 +143,7 @@ def runnable(ident, entry, role, critical=False, allow_weak=False, explicit=Fals
 
 
 def order_for(role=None, executor="auto", fallback=(), critical=False, allow_weak=False,
-              forced=None, registry=None):
+              forced=None, registry=None, listed_only=False):
     """Ordered candidate executors for one task or stage.
 
     ``forced`` (from a handoff) goes first, then the stage executor, the stage
@@ -159,7 +159,7 @@ def order_for(role=None, executor="auto", fallback=(), critical=False, allow_wea
             wanted.append(ident)
     by_role = sorted((ident for ident, entry in registry.items() if not role or role in entry["roles"]),
                      key=lambda ident: (registry[ident]["priority"], ident))
-    ordered = wanted + [ident for ident in by_role if ident not in wanted]
+    ordered = wanted if listed_only else wanted + [ident for ident in by_role if ident not in wanted]
     explicit = {forced, executor} - {None, "", "auto"}
     result = []
     for ident in ordered:

@@ -343,6 +343,7 @@ async function refreshStatus() {
   if ($("home-overview")) $("home-overview").replaceChildren(...overviewCards());
   if ($("home-events")) $("home-events").replaceChildren(...eventRows());
   updateParityStatus();
+  updateRunnerStatus();
   updateMediaStatus();
 }
 
@@ -451,13 +452,14 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id] ? views[id]() : stubView(id);
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
   $("section-body").replaceChildren(...view);
   document.body.dataset.section = id;
   updateParityStatus();
+  updateRunnerStatus();
   updateMediaStatus();
 }
 

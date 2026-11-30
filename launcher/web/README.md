@@ -64,6 +64,48 @@ with Windows 11 and needs no compiled helper.
   image backend directly. Open **Images** and stop ComfyUI when done to free its memory.
   If an Ollama model is still resident, run `ollama stop <model>` after its chat finishes.
 
+## Runner
+
+Open **Task queues** and select a runner. Set `RUNNER_HOMES` to a colon-separated
+list in the AZ Agents config to register additional locations. The default discovery
+uses `RUNNER_HOME`, `~/az-runner` and existing `~/az-runner-*` queues. The top bar
+shows status and current work across the discovered queues. The arrow beside Task
+queues opens a separate window when pop-outs are enabled in Settings.
+
+- **Queue** shows pending, done, failed and held tasks, active limits and the current
+  log tail. Pause takes effect between attempts. Stop interrupts the current attempt
+  and leaves its task pending. Start uses the selected runner's background tmux
+  session. Use **Return to queue** for a failed task. Edit priority, dependencies and
+  order within a priority. Handing off a running task requires stopping its current
+  attempt. Confirmation holds use their own approve and reject buttons.
+- **New task** accepts a WSL/Linux or Windows project folder, Agent Kit skills, saved
+  roles and formats, executor order, permissions and completion criteria. It previews
+  the exact Markdown file before creating it. The runner uses the automatically
+  assigned `.az/results/<task>.md` location and verifies that the report has content.
+  An optional shell verification command runs in the project as the queue owner
+  after a successful attempt. Review it in the preview. A local-only task uses the
+  runner's safe invocation. Private and owner-approved options also require the
+  runner's full mode and the approval recorded in the task. Reusable templates save
+  the task text, criteria, roles, format and executor choices. Project paths, remote
+  permissions, dependency IDs and shell checks are chosen per task.
+- **Plans** accepts a list or a request. It can split a list locally or ask an enabled
+  subscription model for a draft. **Scenarios** edits stage order, executor, fallback
+  and confirmation question. Local scenarios are saved per runner and appear in
+  Plans. Review the generated task files before confirming. Confirmation questions
+  appear in Queue when their stage becomes eligible.
+- **Statistics** uses the last 30 days of events in the bounded tail (2 MiB) of
+  `logs/runner.log`. Recent attempts and limit events are listed individually.
+  New runner versions record terminal outcomes, elapsed attempts, quota retry
+  times and subsequent observed recovery. Older logs contribute only what they
+  recorded. Paid adapters can report a provider billing receipt as
+  `AZ_RUNNER_COST USD 0.0123` on its own line near the end of output. The runner
+  aggregates recorded amounts by executor and currency. It displays missing
+  observations as missing data and never estimates remaining quota or API costs.
+
+The backend command is `az-agents runner-window ACTION` with a JSON object on
+stdin and JSON on stdout. It uses the selected `RUNNER_HOME`. Task files remain
+compatible with the [existing queue format](../../agents/README.md#очередь).
+
 ## Save and resume a session
 
 **Stop all and save** pauses every discovered queue (`RUNNER_HOMES` or the standard queue
