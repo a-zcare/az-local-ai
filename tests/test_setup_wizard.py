@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "agents"))
+import accounts
 import setup_wizard as setup
 
 
@@ -40,8 +41,8 @@ class SetupWizard(unittest.TestCase):
               patch.object(setup.shutil, "which", side_effect=lambda name: f"/fixture/bin/{name}" if present else None),
               patch.object(setup, "node_path", return_value=Path("/fixture/bin") if present else None),
               patch("accounts.probe", side_effect=lambda argv: Mock(
-                  returncode=0, stdout='{"loggedIn": true}' if argv[0] == "claude" else "Logged in to github.com",
-                  stderr="")),
+                  returncode=0, stdout={"claude": '{"loggedIn": true}', "codex": "Logged in using ChatGPT",
+                                       "gh": "Logged in to github.com"}[argv[0]], stderr="")),
               patch("models.gpu_memory", return_value=[{}] if present else []),
               patch("models.local_models", return_value=[{"name": setup.GEMMA}] if present else []),
               patch("skill_kit.config", return_value=config),
@@ -116,11 +117,27 @@ class SetupWizard(unittest.TestCase):
             plan = setup.plan("install", row)
         self.assertEqual((plan["model"], plan["size"], plan["path"]), (setup.GEMMA, 806, "/fixture/models"))
 
+    def test_codex_requires_chatgpt_login_for_setup(self):
+        with (patch.object(accounts.shutil, "which", return_value="/fixture/bin/codex"),
+              patch.object(accounts, "probe", return_value=Mock(returncode=0, stdout="", stderr="Logged in using an API key"))):
+            self.assertEqual(accounts.cli_status("codex", require_chatgpt=True)["state"], "needs-chatgpt")
+            self.assertEqual(accounts.cli_status("codex")["state"], "signed-in")
+
+    def test_git_preview_uses_public_noreply_and_keeps_existing_fields(self):
+        with patch.object(setup, "probe", side_effect=[(0, "12345\tfixture"), (0, "Existing"), (1, "")]) as probe:
+            script = setup.git_connect()
+        self.assertEqual(probe.call_args_list[0].args[:5], ("gh", "api", "--hostname", "github.com", "user"))
+        self.assertIn("gh auth setup-git", script)
+        self.assertIn("12345+fixture@users.noreply.github.com", script)
+        self.assertNotIn("user.name", script)
+
     def test_planned_shell_commands_parse_without_execution(self):
         with (patch.object(setup, "os_release", return_value={"ID": "ubuntu"}),
               patch.object(setup, "wsl_host", return_value=False)):
             scripts = [setup.install_script(step, {"missing": setup.BASE})
                        for step in setup.SOURCES if step not in {"wsl", "git"}]
-        for script in (*scripts, *setup.CONNECT.values(), setup.git_connect()):
+        with patch.object(setup, "probe", side_effect=[(0, "12345\tfixture"), (1, ""), (1, "")]):
+            scripts.append(setup.git_connect())
+        for script in (*scripts, *setup.CONNECT.values()):
             result = subprocess.run(["bash", "-n"], input=script, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)

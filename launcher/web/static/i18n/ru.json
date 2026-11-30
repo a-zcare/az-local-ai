@@ -575,6 +575,7 @@
   "setup.status.wsl1": "Ubuntu использует WSL 1",
   "setup.status.wsl-other": "Откройте лаунчер в найденном дистрибутиве Ubuntu",
   "setup.status.needs-node": "Сначала установите Node.js LTS",
+  "setup.status.needs-chatgpt": "Подключите аккаунт ChatGPT",
   "setup.status.signed-out": "Требуется вход",
   "setup.status.needs-github": "Сначала подключите GitHub CLI",
   "setup.status.configure": "Настройте учётные данные Git или автора коммитов",

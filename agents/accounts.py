@@ -102,7 +102,7 @@ def probe(argv):
                           errors="replace", timeout=7, env=os.environ | {"LC_ALL": "C", "NO_COLOR": "1"})
 
 
-def cli_status(ident):
+def cli_status(ident, *, require_chatgpt=False):
     executable = AUTH[ident][0][0]
     result = {"id": ident, "state": "unknown", "cli": bool(shutil.which(executable))}
     try:
@@ -114,9 +114,13 @@ def cli_status(ident):
                 result["state"] = "signed-in" if logged_in else "signed-out"
         elif ident == "codex":
             status = probe(["codex", "login", "status"])
+            output = status.stdout + "\n" + status.stderr
             if status.returncode == 0:
-                result["state"] = "signed-in"
-            elif re.search(r"\bnot logged in\b", status.stdout + status.stderr, re.I):
+                if not require_chatgpt or re.search(r"\bLogged in using ChatGPT\b", output, re.I):
+                    result["state"] = "signed-in"
+                elif re.search(r"\bLogged in using (?:an API key|Agent Identity)\b", output, re.I):
+                    result["state"] = "needs-chatgpt"
+            elif re.search(r"\bnot logged in\b", output, re.I):
                 result["state"] = "signed-out"
         else:
             status = probe(["gh", "auth", "status", "--hostname", "github.com"])

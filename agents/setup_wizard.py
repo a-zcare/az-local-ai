@@ -40,7 +40,7 @@ SOURCES = {
     "model": "https://ollama.com/library/gemma3:1b",
     "kit": "https://github.com/a-zcare/az-agent-kit",
     "docker": "https://docs.docker.com/engine/install/",
-    "vscode": "https://code.visualstudio.com/docs/remote/wsl",
+    "vscode": "https://code.visualstudio.com/docs/setup/linux",
     "continue": "https://marketplace.visualstudio.com/items?itemName=Continue.continue",
     "aider": "https://aider.chat/docs/install.html",
 }
@@ -178,7 +178,7 @@ def check():
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         wsl = pool.submit(wsl_state)
-        auth = {name: pool.submit(accounts.cli_status, name) for name in ("codex", "claude", "github")}
+        auth = {name: pool.submit(accounts.cli_status, name, require_chatgpt=(name == "codex")) for name in ("codex", "claude", "github")}
         ollama = pool.submit(ollama_state)
         extensions = pool.submit(probe, "code", "--list-extensions")
         kit = pool.submit(kit_state)
@@ -209,14 +209,15 @@ def check():
         status, details = rows[step]
         state = ("ok" if status in {"ready", "signed-in", "na"} else
                  "missing" if status == "missing" else "warning")
-        action = ("install" if status == "missing" else "connect" if status in {"signed-out", "configure", "offline"}
+        action = ("install" if status == "missing" else "connect" if status in {"signed-out", "needs-chatgpt", "configure", "offline"}
                   else "install" if status == "wsl1" else None)
         if step == "codex" and action == "install" and rows["node"][0] != "ready":
             status, state, action = "needs-node", "warning", None
         if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
             action = None
+        source = "https://code.visualstudio.com/docs/remote/wsl" if step == "vscode" and wsl_host() else SOURCES[step]
         steps.append({"id": step, "status": status, "state": state, "details": details, "action": action,
-                      "optional": step in OPTIONAL, "source": SOURCES[step]})
+                      "optional": step in OPTIONAL, "source": source})
     return {"steps": steps, "resume": next((item["id"] for item in steps
                                             if item["state"] != "ok" and not item["optional"]), None)}
 
@@ -273,17 +274,22 @@ env AZ_CENTER_ROOT={shlex.quote(str(cli.parent.parent))} bash {shlex.quote(str(c
 
 
 def git_connect():
-    # The account ID and login are public identifiers. Existing commit identity is preserved.
-    return '''gh auth setup-git --hostname github.com
-account=$(gh api --hostname github.com user --jq '[(.id | tostring), .login] | @tsv')
-IFS=$'\t' read -r id login <<< "$account"
-[[ "$id" =~ ^[0-9]+$ && "$login" =~ ^[A-Za-z0-9-]+$ ]]
-if ! git config --global --get user.name >/dev/null; then
-  git config --global user.name "$login"
-fi
-if ! git config --global --get user.email >/dev/null; then
-  git config --global user.email "$id+$login@users.noreply.github.com"
-fi'''
+    # Query public identifiers only. Keep existing commit identity fields.
+    rc, public = probe("gh", "api", "--hostname", "github.com", "user",
+                       "--jq", '[(.id | tostring), .login] | @tsv')
+    account = re.fullmatch(r"([0-9]+)\t([A-Za-z0-9][A-Za-z0-9-]*)", public)
+    if rc != 0 or not account:
+        raise SetupError("Could not read the GitHub login and public account ID.")
+    user_id, login = account.groups()
+    noreply = f"{user_id}+{login}@users.noreply.github.com"
+    commands = ["gh auth setup-git --hostname github.com"]
+    for key, suggested in (("name", login), ("email", noreply)):
+        field = f"user.{key}"
+        if not probe("git", "config", "--global", "--get", field)[1]:
+            commands.append(f'''if [ -z "$(git config --global --get {field})" ]; then
+  git config --global {field} {shlex.quote(suggested)}
+fi''')
+    return "\n".join(commands)
 
 
 def install_script(step, details):

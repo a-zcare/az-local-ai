@@ -575,6 +575,7 @@
   "setup.status.wsl1": "Ubuntu uses WSL 1",
   "setup.status.wsl-other": "Open the launcher in the detected Ubuntu distribution",
   "setup.status.needs-node": "Install Node.js LTS first",
+  "setup.status.needs-chatgpt": "Connect a ChatGPT account",
   "setup.status.signed-out": "Sign-in required",
   "setup.status.needs-github": "Connect GitHub CLI first",
   "setup.status.configure": "Git credentials or commit identity need setup",

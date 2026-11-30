@@ -259,6 +259,14 @@ def main():
             page.keyboard.press("Escape")
             page.get_by_role("button", name="Check", exact=True).click()
             wsl.wait_for()
+            page.set_viewport_size({"width": 480, "height": 720})
+            wsl.get_by_role("button", name="Show command").click()
+            dialog.wait_for()
+            box = dialog.bounding_box()
+            check("Setup command remains readable in the narrow launcher window",
+                  box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 480
+                  and dialog.locator("pre").inner_text() == "wsl --install -d Ubuntu")
+            page.keyboard.press("Escape")
             page.screenshot(path=args.out / "setup-fixture.png")
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
