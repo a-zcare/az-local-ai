@@ -40,4 +40,4 @@ stages:
     switch_on: [quota]
     prompt: |
       Describe the cause, the fix, the tests and the rollback.
-    acceptance: [Report describes cause, fix, tests and rollback.]
+    acceptance: ["Report describes cause, fix, tests and rollback."]

@@ -10,7 +10,7 @@ stages:
     switch_on: [quota]
     prompt: |
       Write image prompts, sizes and file names for the request into the stage result.
-    acceptance: [Prompts, sizes and file names are listed.]
+    acceptance: ["Prompts, sizes and file names are listed."]
   - id: generate
     title: Генерация
     role: images

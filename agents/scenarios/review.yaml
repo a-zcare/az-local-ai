@@ -13,7 +13,7 @@ stages:
     prompt: |
       Review the current branch against its base for correctness, security and tests.
       Do not change code. List findings with file and line.
-    acceptance: [Findings list with file and line, or an explicit "no findings".]
+    acceptance: ['Findings list with file and line, or an explicit "no findings".']
   - id: audit
     title: Сверка и аудит
     role: audit
