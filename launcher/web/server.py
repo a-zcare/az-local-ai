@@ -45,6 +45,7 @@ CENTER_ROOT = WEB.parent.parent
 sys.path.insert(0, str(CENTER_ROOT / "agents"))
 import accounts
 import parity
+import profiles
 import setup_wizard
 import settings
 import updates
@@ -237,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
         return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, body)
 
     def models_command(self, action, data=None):
-        if not settings.load_ui(UI_FILE)["sections"]["models"]:
+        if not settings.effective_ui(UI_FILE)["sections"]["models"]:
             return self.send(HTTPStatus.FORBIDDEN, {"error": "Models is disabled in Settings."})
         try:
             rc, out, _ = az_agents("models", action, input_text=json.dumps(data) if data is not None else None)
@@ -254,6 +255,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, self.parse(out))
         except (OSError, ValueError, subprocess.SubprocessError):
             return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to check the setup state."})
+
+    def profiles_command(self, action, data=None):
+        try:
+            rc, out, _ = az_agents("profile", action, timeout=500,
+                                   input_text=json.dumps(data) if data is not None else None)
+            self.server.status.stamp = 0.0
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, self.parse(out))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "storage"})
 
     def backup_command(self, action, data=None):
         try:
@@ -318,7 +328,7 @@ class Handler(BaseHTTPRequestHandler):
             action = url.path.removeprefix("/api/runner-window/")
             if action not in RUNNER_READ:
                 return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
-            if not settings.load_ui(UI_FILE)["sections"]["runner"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["runner"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Runner is disabled in Settings."})
             data = {key: values[0] for key, values in query.items()}
             data["attempt"] = data.get("attempt") == "true"
@@ -329,30 +339,32 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path == "/api/profiles":
+            return self.profiles_command("list")
         if url.path in ("/api/backups/list", "/api/backups/status"):
-            if not settings.load_ui(UI_FILE)["sections"]["backups"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["backups"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
             return self.backup_command(url.path.rsplit("/", 1)[1])
         if url.path == "/api/doctor/check":
-            if not settings.load_ui(UI_FILE)["sections"]["doctor"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["doctor"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
             return self.doctor_command("check")
         if url.path == "/api/updates/list":
-            if not settings.load_ui(UI_FILE)["sections"]["updates"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["updates"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
             return self.update_command("list")
         if url.path == "/api/setup/check":
-            if not settings.load_ui(UI_FILE)["sections"]["setup"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["setup"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
             return self.setup_command("check")
         if url.path in ("/api/models/list", "/api/models/job"):
             return self.models_command(url.path.rsplit("/", 1)[-1])
         if url.path == "/api/agents/status":
-            if not settings.load_ui(UI_FILE)["sections"]["agents"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["agents"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Agents is disabled in Settings."})
             return self.agents_command("status")
         if url.path == "/api/accounts/status":
-            if not settings.load_ui(UI_FILE)["sections"]["accounts"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["accounts"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Accounts is disabled in Settings."})
             return self.accounts_command("status")
         if url.path == "/api/status":
@@ -377,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/session":
             return self.send(HTTPStatus.OK, {"phase": session_phase()})
         if url.path == "/api/chat/workflow":
-            if not settings.load_ui(UI_FILE)["sections"]["chat"]:
+            if not settings.effective_ui(UI_FILE)["sections"]["chat"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Chat is disabled in Settings."})
             return self.send(HTTPStatus.OK, CHAT_WORKFLOW.read_bytes(), headers=(
                 ("Content-Disposition", 'attachment; filename="az-chat-fast.json"'),))
@@ -411,7 +423,7 @@ class Handler(BaseHTTPRequestHandler):
             data = self.parse(raw)
         except (ValueError, UnicodeDecodeError):
             return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON request."})
-        ui = settings.load_ui(UI_FILE)
+        ui = settings.effective_ui(UI_FILE)
         if path == "/api/settings/local-safety" and self.command == "PUT":
             if data.keys() != {"safe_local"} or type(data["safe_local"]) is not bool:
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": "Expected a local safety setting."})
@@ -429,6 +441,9 @@ class Handler(BaseHTTPRequestHandler):
                 if pattern.fullmatch(value):
                     return self.update_command(action, value)
             return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+        if (self.command == "POST" and path.startswith("/api/profiles/")
+                and path.removeprefix("/api/profiles/") in profiles.REQUESTS):
+            return self.profiles_command(path.removeprefix("/api/profiles/"), data)
         if self.command == "POST" and path.startswith("/api/backups/"):
             if not ui["sections"]["backups"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})

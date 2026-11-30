@@ -139,6 +139,9 @@ def runner_summary(data):
 
 
 def collect():
+    from profiles import active_profile, summary
+
+    profile = active_profile()
     homes = runner_homes()
     with ThreadPoolExecutor(max_workers=len(SERVICES) + len(homes) or 1) as pool:
         probes = {key: pool.submit(service_state, port, SERVICE_HEALTH[key]) for key, _, port in SERVICES}
@@ -165,10 +168,8 @@ def collect():
         "runners": [runner_summary(data) for data in runners],
         "aider_open": aider_open(),
         "model_job": job_status(),
-        "local_ai": config_value("LOCAL_AI", "off"),
-        # Profiles arrive with task 26 and are off by default.
-        "profile": {"enabled": config_value("PROFILES", "off") == "on",
-                    "active": config_value("PROFILE") or None},
+        "local_ai": ("on" if profile["local_ai"] else "off") if profile else config_value("LOCAL_AI", "off"),
+        "profile": summary(),
     }
 
 

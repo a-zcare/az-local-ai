@@ -1,7 +1,7 @@
 // AZ AI Center web launcher (no framework, no build step, no external requests).
 "use strict";
 
-const SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "updates", "settings"]
+const SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
   .map((id) => ({ id }));
 // Inline stroke icons (24×24) so nothing depends on emoji fonts or external files.
 const ICONS = {
@@ -18,6 +18,7 @@ const ICONS = {
   setup: "M5 4h14v16H5zM8 9l2 2 4-4M8 15h8",
   doctor: "M3 12h4l2-5 4 10 2-5h6",
   backups: "M4 4h16v5H4zM5 9v11h14V9M9 13h6",
+  profiles: "M4 7h16M4 17h16M8 4v6M16 14v6",
   settings: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   pause: "M8 5v14M16 5v14",
   power: "M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0",
@@ -140,7 +141,8 @@ async function persistUi(patch) {
 
 // ----- navigation -----
 function visibleSections() {
-  return SECTIONS.filter((section) => state.ui.sections?.[section.id] !== false);
+  const profile = activeProfile();
+  return SECTIONS.filter(({ id }) => state.ui.sections?.[id] !== false && (!profile || profile.sections.includes(id)));
 }
 
 function updateNavigationToggle() {
@@ -306,13 +308,14 @@ function renderSessionControls() {
 
 function renderStatus() {
   renderSessionControls();
+  profilePicker();
   const data = state.status;
   if (!data || data.error) {
     const text = state.statusError || data?.error ? t("status.error") : t("status.loading");
     hideTooltip();
     renderChips("services-chips", [chip("muted", text)]);
     $("status-updated").textContent = "";
-    for (const id of ["agents-chips", "runners-chips", "profile-chips"]) $(id).replaceChildren();
+    for (const id of ["agents-chips", "runners-chips"]) $(id).replaceChildren();
     $("btn-pause").disabled = true;
     return;
   }
@@ -334,9 +337,6 @@ function renderStatus() {
     chip(data.aider_open ? "ok" : "", "Aider", `Aider · ${t(data.aider_open ? "parity.open" : "parity.idle")}`),
     ...accountsChips()]);
   renderChips("runners-chips", data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]);
-  const profile = data.profile || {};
-  renderChips("profile-chips", [profile.enabled && profile.active
-    ? chip("ok", profile.active) : chip("muted", t("status.profileOff"))]);
   const allPaused = data.runners.length > 0 && data.runners.every((runner) => runner.paused);
   const pause = $("btn-pause");
   if (pause.dataset.mode !== (allPaused ? "resume" : "pause")) {
@@ -352,7 +352,10 @@ async function refreshStatus() {
   try {
     const [status, session] = await Promise.all([api("/api/status"), api("/api/session")]);
     state.status = status;
-    if (!status.error) rememberEvents(status);
+    if (!status.error) {
+      rememberEvents(status);
+      await refreshProfiles(status.profile?.revision).catch(() => {});
+    }
     state.session = session.phase;
     state.statusError = false;
   } catch (error) {
@@ -469,7 +472,7 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, updates: updatesView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, profiles: () => [profilesView()], updates: updatesView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id]();
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
@@ -505,7 +508,10 @@ async function start() {
   });
   setupTooltips();
   document.querySelectorAll("[data-icon]").forEach((node) => node.replaceChildren(icon(node.dataset.icon)));
-  [state.ui, state.parity] = await Promise.all([api("/api/ui"), api("/api/parity")]);
+  [state.ui, state.parity, state.profiles] = await Promise.all([
+    api("/api/ui"), api("/api/parity"), api("/api/profiles").catch(() => null),
+  ]);
+  $("profile-picker").addEventListener("change", (event) => void changeProfile("switch", { id: event.target.value }));
   applyTheme();
   await loadLanguage();
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);

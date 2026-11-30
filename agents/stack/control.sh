@@ -20,6 +20,17 @@ HELP
         exit 0 ;;
     init) exec python3 "$here/init.py" "$stack" ;;
     only-ollama) ;;
+    profile-start)
+        case "${2:-}" in
+            ollama) exec bash "$here/control.sh" only-ollama ;;
+            qdrant|searxng|open-webui|n8n|comfyui|litellm|mcp) ;;
+            *) exit 2 ;;
+        esac
+        [[ $# == 2 && -d "$stack" ]] || exit 3
+        cd -- "$stack" || exit 1
+        stack="$(pwd -P)"
+        export PATH="$stack/tools-env/bin:$PATH"
+        ;;
     session-snapshot|session-stop|session-start)
         [[ -d "$stack" ]] || { [[ "$action" != session-start || $# == 1 ]]; exit $?; }
         cd -- "$stack" || exit 1
@@ -60,11 +71,15 @@ compose() {
         missing "Docker services are not configured in $stack. Run az-agents stack init for a new stack. Setup: $install_docs"
         return
     fi
-    if ! docker compose version >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
+    local -a engine=(docker)
+    if [[ "$action" == profile-start ]]; then
+        engine=(env -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock)
+    fi
+    if ! "${engine[@]}" compose version >/dev/null 2>&1 || ! "${engine[@]}" info >/dev/null 2>&1; then
         missing 'Docker Engine or Compose is unavailable. Install Docker with Compose v2 and start the engine in WSL.'
         return
     fi
-    command docker compose "$@"
+    "${engine[@]}" compose "$@"
 }
 
 compose_start() {
@@ -257,6 +272,14 @@ case "$action" in
     session-start) shift; session_start "$@" ;;
     stop) stop_stack ;;
     only-ollama) ollama_start ;;
+    profile-start)
+        case "$2" in
+            comfyui) comfy_start 9>&- ;;
+            litellm) litellm_start 9>&- ;;
+            mcp) mcp_start 9>&- ;;
+            *) compose up -d --no-deps --no-recreate --no-build --pull never "$2" ;;
+        esac
+        ;;
     only-n8n) compose_start n8n ;;
     only-search) compose_start searxng ;;
     only-qdrant) compose_start qdrant ;;

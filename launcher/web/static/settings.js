@@ -43,7 +43,7 @@ function visibilitySettings() {
   return el("section", { class: "card settings-visibility" },
     el("h2", { text: t("layout.visibility") }),
     el("div", { class: "parity-grid" },
-      settingChoices("sections", SECTIONS.filter(({ id }) => !["home", "settings"].includes(id))
+      settingChoices("sections", SECTIONS.filter(({ id }) => !["home", "settings", "profiles"].includes(id))
         .map(({ id }) => [id, t(`nav.${id}`)])),
       settingChoices("features", Object.keys(state.ui.features).map((id) => [id, t(`settings.feature.${id}`)]))));
 }

@@ -149,7 +149,8 @@ def auto_order(local_ok, directory):
     import time
     registry = executors.load()
     legacy = executors._local_config("AGENT_ORDER", "")
-    ids = executors.ordered(registry, agent_order(legacy, registry) if legacy else None)
+    profile = executors.active_profile()
+    ids = executors.ordered(registry, agent_order(legacy, registry) if legacy and not (profile and profile["order"]) else None)
     for ident in ids:
         entry = registry[ident]
         if entry.get("kind") == "images" or readiness(ident, entry, interactive=True) != "ready":
@@ -233,6 +234,9 @@ def main(args):
             return 0 if executors.auto_switch() else 1
         elif action == "auto-attempts":
             print(executors.preferences().get("max_attempts", int(executors._local_config("MAX_ATTEMPTS", "3"))))
+        elif action == "local-enabled":
+            entry = executors.load()["qwen"]
+            return 0 if executors.configured("qwen", entry) else 1
         elif action in ("status", "preferences", "order", "save"):
             data = json.loads(sys.stdin.read(65537)) if action != "status" else {}
             if not isinstance(data, dict):

@@ -432,3 +432,44 @@ jq -n --arg id "$snapshot" '{id:$id}' | az-agents backup verify
 jq -n --arg id "$snapshot" --arg dest "$recovery" '{id:$id,destination:$dest}' | az-agents backup restore
 printf '%s\n' '{"confirmed":true}' | az-agents backup prune
 ```
+
+## Profiles
+
+Enable **Profiles** to use the top-bar switcher. The first selected profile is
+**Minimal**, with the Runner and no automatic service or model startup. **Work**
+prioritizes Claude and Codex and starts Qdrant and SearXNG. **Cloud only** starts
+no services or models and disables local agents for future tasks. **Local AI**
+prioritizes Qwen, starts Ollama and Qdrant and requests a warm-up of installed
+`qwen3.5:9b`. Existing registry, role, authorization and per-task choices
+continue to apply. A profile's order gives listed agents priority over the other
+eligible agents.
+
+Create a profile from scratch or copy any profile. Edit the copy to pick services,
+installed Ollama models, agent order, local AI and visible sections. Globally
+disabled sections remain hidden. Home, Settings and Profiles stay accessible.
+Deleting the active custom profile selects Minimal. Turning profiles off restores
+the base settings and remembers the previous selection.
+
+Activation starts available components. The launcher uses existing local
+installations and Compose images, and leaves running services and Runner tasks
+in place. It defers model warm-up while a Runner owns its queue or another model
+operation is in progress, and when unrelated models are resident in Ollama.
+Missing components and deferred model starts are reported with the switch result.
+Once ready, use **Start profile components** to retry. Restarting the launcher
+restores the selection without repeating the startup actions.
+
+The CLI accepts JSON on stdin and prints JSON. `list` returns the current revision,
+profile IDs and supported values. Use the revision from the read for edits and
+deletion. Profile configuration lives in `~/.config/az-agents/profiles.json`
+(or the corresponding XDG directory).
+
+```sh
+az-agents profile list --json
+printf '%s\n' '{"enabled":true}' | az-agents profile enable
+printf '%s\n' '{"id":"cloud"}' | az-agents profile switch
+printf '%s\n' '{"id":"cloud","name":"Cloud development"}' | az-agents profile copy
+az-agents profile create < profile-create.json  # {"profile":{"name":...,"services":[],"models":[],"order":[],"local_ai":false,"sections":[]}}
+az-agents profile edit < profile-edit.json      # {"id":...,"revision":...,"profile":{...}}
+az-agents profile delete < profile-delete.json  # {"id":...,"revision":...}
+printf '%s\n' '{"enabled":false}' | az-agents profile enable
+```

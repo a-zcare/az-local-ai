@@ -2,7 +2,7 @@
 import json
 import re
 
-SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "updates", "settings")
+from profiles import REQUIRED, SECTIONS, active_profile
 FEATURES = ("popouts", "runnerPause", "sessionControls")
 UI_DEFAULTS = {
     "lang": "en", "theme": "dark", "scale": 1.0,
@@ -41,7 +41,7 @@ def validate_ui(patch, partial=False):
                 name in UI_DEFAULTS[key] and isinstance(flag, bool) for name, flag in value.items()):
             clean[key] = dict(value)
             if key == "sections":
-                clean[key].update(home=True, settings=True)
+                clean[key].update(dict.fromkeys(REQUIRED, True))
         elif key == "defaults" and isinstance(value, dict) and set(value) <= {"folder", "permissions"}:
             folder = value.get("folder", "")
             if (not isinstance(folder, str) or len(folder) > 4096 or any(ord(c) < 32 for c in folder)
@@ -70,6 +70,15 @@ def load_ui(path):
         return merge_ui(UI_DEFAULTS, accepted)
     except (OSError, ValueError):
         return UI_DEFAULTS
+
+
+def effective_ui(path):
+    ui = load_ui(path)
+    profile = active_profile()
+    if profile:
+        return ui | {"sections": {name: shown and name in profile["sections"]
+                                  for name, shown in ui["sections"].items()}}
+    return ui
 
 
 def load_library(path):

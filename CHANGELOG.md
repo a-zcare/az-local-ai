@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added opt-in web launcher profiles with a top-bar switcher and JSON CLI.
+  Profiles select startup components, local AI, agent order and visible sections.
+  Switching leaves running tasks and services in place.
+
 - Added opt-in local backups in the web launcher and `az-agents backup`. Choose
   GitHub mirrors and bundles, az-agents settings, queues and logs, and selected
   folders. Backups support manual and scheduled runs, retention, SHA-256 and

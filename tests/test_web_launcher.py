@@ -2,6 +2,7 @@
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
+import fcntl
 import hashlib
 import json
 import os
@@ -21,6 +22,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +30,8 @@ SERVER = ROOT / "launcher/web/server.py"
 STATIC = ROOT / "launcher/web/static"
 sys.path.insert(0, str(ROOT / "agents"))
 import backups
+import executors
+import profiles
 import updates
 
 
@@ -94,7 +98,8 @@ class WebLauncherApi(unittest.TestCase):
         docker.write_text(
             '#!/usr/bin/env bash\n'
             'case "$*" in\n'
-            '  "info"|"compose version") exit 0 ;;\n'
+            '  "info"|"compose version"|"--host unix:///var/run/docker.sock info"|"--host unix:///var/run/docker.sock compose version") exit 0 ;;\n'
+            '  "--host unix:///var/run/docker.sock compose up -d --no-deps --no-recreate --no-build --pull never "*) echo "$*" >> profile-actions.log ;;\n'
             '  "compose ps --status running --services") printf "open-webui\\nqdrant\\n" ;;\n'
             '  "compose stop -t 20") [[ ! -f fail-stop ]] && echo "$*" >> actions.log ;;\n'
             '  "compose start open-webui qdrant") echo "$*" >> actions.log ;;\n'
@@ -222,7 +227,39 @@ esac""",
         self.assertEqual(agents["qwen"]["state"], "off")
         self.assertEqual([r["name"] for r in data["runners"]], ["runner-a", "runner-b"])
         self.assertEqual(data["runners"][0]["counts"], {"pending": 1, "done": 1, "failed": 0})
-        self.assertEqual(data["profile"], {"enabled": False, "active": None})
+        self.assertEqual(data["profile"], {"enabled": False, "active": None, "revision": 0})
+
+    def test_profiles_apply_without_stopping_runner_or_services(self):
+        route = "/api/profiles"
+        headers = {"X-AZ-UI": "1"}
+        profile_path = self.config / "az-agents/profiles.json"
+        actions = self.stack / "profile-actions.log"
+        self.addCleanup(profile_path.unlink, missing_ok=True)
+        self.addCleanup(actions.unlink, missing_ok=True)
+        self.assertEqual(self.call(route, auth=None)[0], 401)
+        self.assertEqual(self.call(route + "/enable", "POST", {"enabled": True}, auth="cookie")[0], 401)
+        self.assertFalse(json.loads(self.call(route)[2])["enabled"])
+        self.assertFalse(profile_path.exists())
+        self.assertEqual(self.call(route + "/switch", "POST", {"id": "cloud"}, headers)[0], 400)
+        self.assertEqual(self.call(route + "/enable", "POST", {"enabled": True}, headers)[0], 200)
+        self.assertEqual(self.call("/api/models/list")[0], 403)
+        self.assertEqual(self.call("/api/runner-window/catalog?" + urlencode({"runner": self.runners[0]}))[0], 200)
+        self.assertEqual(stat.S_IMODE(profile_path.stat().st_mode), 0o600)
+        queue = self.runners[0]
+        pending = queue / "pending/task-one.md"
+        original = pending.read_bytes()
+        with (queue / "state/lock").open("a") as runner:
+            fcntl.flock(runner, fcntl.LOCK_EX)
+            code, _, body = self.call(route + "/switch", "POST", {"id": "work"}, headers)
+            self.assertEqual(code, 200, body)
+            self.assertEqual(json.loads(body)["launch"]["services"], {"qdrant": "started", "searxng": "started"})
+            self.assertTrue(profiles.runner_active(queue))
+            self.assertFalse((queue / "state/paused").exists())
+            self.assertEqual(pending.read_bytes(), original)
+        self.assertEqual([line.split()[-1] for line in actions.read_text().splitlines()], ["qdrant", "searxng"])
+        self.assertIsNone(json.loads(self.call("/api/session")[2])["phase"])
+        self.assertEqual(self.call(route + "/enable", "POST", {"enabled": False}, headers)[0], 200)
+        self.assertEqual(self.call("/api/models/job")[0], 200)
 
     def test_ui_settings_validated_and_private(self):
         self.assertEqual(self.call("/api/ui", "PUT", {"lang": "ru"})[0], 401, "custom header required")
@@ -504,6 +541,19 @@ esac""",
                 break
             time.sleep(0.05)
         self.assertTrue(log.is_file(), "fixture runner never started")
+        profile_path = self.config / "az-agents/profiles.json"
+        self.addCleanup(profile_path.unlink, missing_ok=True)
+        lock_before = (self.runners[0] / "state/lock").stat()
+        self.assertEqual(self.call("/api/profiles/enable", "POST", {"enabled": True}, header)[0], 200)
+        self.assertEqual(self.call("/api/profiles/switch", "POST", {"id": "cloud"}, header)[0], 200)
+        self.assertTrue(profiles.runner_active(self.runners[0]))
+        self.assertEqual((self.runners[0] / "state/lock").stat().st_ino, lock_before.st_ino)
+        self.assertTrue(pending.exists())
+        self.assertFalse((self.runners[0] / "state/session-paused").exists())
+        if not use_tmux:
+            self.assertIsNone(proc.poll())
+        self.assertEqual(self.call("/api/profiles/enable", "POST", {"enabled": False}, header)[0], 200)
+        profile_path.unlink()
         self.assertEqual(self.call("/api/stop-all", "POST", {}, header, auth=None)[0], 401)
         error_flag = self.stack / "fail-stop"
         error_flag.touch()
@@ -677,6 +727,76 @@ class BackupSnapshots(unittest.TestCase):
         self.assertEqual(list(Path(self.data["destination"]).iterdir()), [])
 
 
+class ProfileLogic(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        environment = patch.dict(os.environ, {"HOME": tmp.name, "XDG_CONFIG_HOME": str(self.root / "config"),
+                                              "LOCAL_AI": "on", "AZ_NO_DESKTOP_LAUNCH": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_roundtrip_and_registry_overlay(self):
+        registry = executors.load()
+        self.assertTrue(executors.configured("qwen", registry["qwen"]))
+        enabled = profiles.action("enable", {"enabled": True})
+        self.assertEqual(enabled["active"], "minimal")
+        self.assertFalse(executors.configured("qwen", registry["qwen"]))
+        self.assertEqual(executors.ordered(registry)[:2], ["codex", "claude"])
+        copied = profiles.action("copy", {"id": "local", "name": "Локальный профиль"})
+        ident = copied["profiles"][-1]["id"]
+        values = profiles.preset(("ollama",), ("runner",), ("qwen", "claude"), True) | {"name": "Fixture"}
+        with self.assertRaisesRegex(profiles.ProfileError, "stale"):
+            profiles.action("edit", {"id": ident, "revision": enabled["revision"], "profile": values})
+        edited = profiles.action("edit", {"id": ident, "revision": copied["revision"], "profile": values})
+        with patch("profiles.start_service", return_value="started") as launch:
+            switched = profiles.action("switch", {"id": ident})
+        launch.assert_called_once_with("ollama")
+        self.assertEqual(switched["revision"], edited["revision"] + 1)
+        self.assertTrue(executors.configured("qwen", registry["qwen"]))
+        self.assertEqual(executors.ordered(registry)[:2], ["qwen", "claude"])
+        removed = profiles.action("delete", {"id": ident, "revision": switched["revision"]})
+        self.assertEqual(removed["active"], "minimal")
+        profiles.action("enable", {"enabled": False})
+        self.assertTrue(executors.configured("qwen", registry["qwen"]))
+        self.assertFalse(executors.registry_path().exists())
+
+    def test_validation_and_failed_component_are_recoverable(self):
+        profiles.action("enable", {"enabled": True})
+        for key, value in (("order", ["unrecognized"]), ("sections", ["unknown"]), ("services", ["--build"]),
+                           ("models", ["qwen"]), ("services", ["ollama"])):
+            with self.subTest(key=key, value=value), self.assertRaises(profiles.ProfileError):
+                profiles.action("create", {"profile": profiles.preset() | {"name": "Test", key: value}})
+        with profiles.lock("profiles.lock"), self.assertRaisesRegex(profiles.ProfileError, "busy"):
+            profiles.action("switch", {"id": "work"})
+        with patch("profiles.start_service", side_effect=(TimeoutError(), "started")):
+            result = profiles.action("switch", {"id": "work"})
+        self.assertEqual(result["launch"]["services"], {"qdrant": "unavailable", "searxng": "started"})
+        self.assertEqual(profiles.summary()["active"], "work")
+        with profiles.lock("session.lock"), patch("profiles.start_service") as launch:
+            self.assertEqual(profiles.action("switch", {"id": "work"})["launch"]["services"]["qdrant"], "deferred")
+            launch.assert_not_called()
+
+    def test_model_warmup_preserves_runner_and_existing_model(self):
+        queue = self.root / "queue"
+        (queue / "state").mkdir(parents=True)
+        records = [{"name": "fixture:latest"}]
+        with patch("status.runner_homes", return_value=[queue]), patch("models.local_models", return_value=records), \
+             patch("profiles.ollama") as ollama:
+            with (queue / "state/lock").open("a") as runner:
+                fcntl.flock(runner, fcntl.LOCK_EX)
+                self.assertEqual(profiles.warm_models(["fixture"]), {"fixture": "deferred"})
+                ollama.assert_not_called()
+            ollama.return_value = {"models": [{"name": "other:latest"}]}
+            self.assertEqual(profiles.warm_models(["fixture"]), {"fixture": "deferred"})
+            ollama.assert_called_once_with("ps")
+            ollama.reset_mock()
+            ollama.return_value = {"models": []}
+            self.assertEqual(profiles.warm_models(["fixture", "missing"]), {"fixture": "started", "missing": "unavailable"})
+            self.assertEqual(ollama.call_args.args, ("generate", {"model": "fixture:latest", "keep_alive": "5m", "stream": False}))
+
+
 class Translations(unittest.TestCase):
     def test_en_and_ru_have_the_same_keys_and_cover_the_ui(self):
         en = json.loads((STATIC / "i18n/en.json").read_text())
@@ -703,7 +823,9 @@ class Translations(unittest.TestCase):
                                                "execution", "unavailable")}
         backup_js = (STATIC / "backups.js").read_text()
         used |= {f"backups.{key}" for key in re.findall(r'\bbk\("([\w.]+)"', backup_js)}
-        self.assertEqual(len(sections), 14)
+        profile_js = (STATIC / "profiles.js").read_text()
+        used |= {f"profiles.{key}" for key in re.findall(r'\bpf\("([\w.]+)"', profile_js)}
+        self.assertEqual(tuple(sections), profiles.SECTIONS)
         self.assertLessEqual(used, set(en))
 
     def test_frontend_has_no_external_resources(self):

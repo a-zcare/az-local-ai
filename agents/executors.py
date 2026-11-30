@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import re
 import tempfile
+
+from profiles import active_profile
 from urllib.parse import urlsplit
 
 ROLES = ("analysis", "coding", "images", "audit", "tests", "report")
@@ -187,6 +189,10 @@ def save_override(ident, changes):
 
 def ordered(registry, legacy_order=None):
     priority = sorted(registry, key=lambda ident: (registry[ident]["priority"], ident))
+    profile = active_profile()
+    if profile and profile["order"]:
+        preferred = [ident for ident in profile["order"] if ident in registry]
+        return preferred + [ident for ident in priority if ident not in preferred]
     configured = read_document(registry_path()).get("order")
     if configured is not None:
         return configured + [ident for ident in priority if ident not in configured]
@@ -200,8 +206,11 @@ def configured(ident, entry):
     if not entry.get("enabled"):
         return False
     backend = entry["backend"]
+    profile = active_profile() if entry.get("local") or backend == "qwen" else None
+    if profile and not profile["local_ai"]:
+        return False
     if backend == "qwen":
-        return _local_config("LOCAL_AI", "off") == "on"
+        return bool(profile) or _local_config("LOCAL_AI", "off") == "on"
     if backend in ("claude", "codex"):
         explicit = read_document(registry_path()).get("agents", {}).get(ident, {})
         return "enabled" in explicit or _local_config(f"{backend.upper()}_ENABLED", "on") == "on"
