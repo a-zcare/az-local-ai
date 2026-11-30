@@ -221,6 +221,7 @@ if [[ "$sub" == stop-all || "$sub" == resume-all ]]; then
 fi
 case "$sub" in
   agents) exec python3 "$REGISTRY" "${raw_args[@]}" ;;
+  models) exec python3 "$CENTER_ROOT/agents/models.py" "${raw_args[@]}" ;;
   accounts) exec python3 "$CENTER_ROOT/agents/accounts.py" "${raw_args[@]}" ;;
   runner-window) exec python3 "$CENTER_ROOT/agents/runner_window.py" "${raw_args[@]}" ;;
   plan|queue|handoff|scenario|executors|inbox)

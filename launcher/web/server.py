@@ -54,7 +54,7 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-20"
+VERSION = "0.1.0-21"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -231,6 +231,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to read the agent registry."})
         return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, body)
 
+    def models_command(self, action, data=None):
+        if not settings.load_ui(UI_FILE)["sections"]["models"]:
+            return self.send(HTTPStatus.FORBIDDEN, {"error": "Models is disabled in Settings."})
+        try:
+            rc, out, _ = az_agents("models", action, input_text=json.dumps(data) if data is not None else None)
+            body = self.parse(out)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to reach the models command."})
+        if action in ("start", "default", "remove"):
+            self.server.status.stamp = 0.0
+        return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, body)
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -268,6 +280,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path in ("/api/models/list", "/api/models/job"):
+            return self.models_command(url.path.rsplit("/", 1)[-1])
         if url.path == "/api/agents/status":
             if not settings.load_ui(UI_FILE)["sections"]["agents"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Agents is disabled in Settings."})
@@ -337,6 +351,11 @@ class Handler(BaseHTTPRequestHandler):
             if data.keys() != {"safe_local"} or type(data["safe_local"]) is not bool:
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": "Expected a local safety setting."})
             return self.agents_command("preferences", data, preferences_only=True)
+        if path.startswith("/api/models/") and self.command == "POST":
+            action = path.rsplit("/", 1)[-1]
+            if action in ("preview", "start", "default", "remove") and path == f"/api/models/{action}":
+                return self.models_command(action, data)
+            return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
         if path.startswith("/api/agents/") and self.command == "POST":
             if not ui["sections"]["agents"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Agents is disabled in Settings."})

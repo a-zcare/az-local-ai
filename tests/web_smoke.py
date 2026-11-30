@@ -355,6 +355,79 @@ def main():
             accounts.get_by_text("No key saved", exact=True).wait_for()
             check("removing the API key restores the empty state",
                   accounts.get_by_role("button", name="Remove key").is_disabled())
+            # Models uses deterministic fixtures. No Ollama pull, creation or deletion is performed.
+            model = {"name": "sample:latest", "size": 2**32, "modified_at": "2026-11-30T09:00:00Z",
+                     "qwen": False, "litellm": True, "open_webui": "configured"}
+            model_data = {"available": True, "disk_free": 20 * 2**30,
+                          "gpus": [{"free": 4 * 2**30, "total": 8 * 2**30}], "qwen": "qwen3.5:9b",
+                          "models": [model], "job": None}
+            calls = []
+
+            def models_fixture(route):
+                action = route.request.url.rsplit("/", 1)[1]
+                if action == "list":
+                    data = model_data
+                elif action == "job":
+                    data = {"job": model_data["job"]}
+                else:
+                    body = route.request.post_data_json
+                    calls.append((action, body))
+                    if action == "preview":
+                        data = {"name": "hf.co/team/sample:Q4_K_M", "size": 2**30,
+                                "disk_free": 20 * 2**30, "fits": True, "exists": False}
+                    elif action == "start":
+                        data = {"name": "hf.co/team/sample:Q4_K_M", "state": "running",
+                                "stage": "download", "percent": 40}
+                        model_data["job"] = data
+                        actual["model_job"] = data
+                    elif action == "default":
+                        model["qwen"] = True
+                        data = {"ok": True}
+                    else:
+                        model_data["models"] = []
+                        data = {"ok": True}
+                route.fulfill(json=data)
+
+            context.route("**/api/models/*", models_fixture)
+            context.route("**/api/status", lambda route: route.fulfill(json=actual))
+            with page.expect_popup() as popup_info:
+                page.locator(".nav-item[data-section='models'] .nav-pop").click()
+            models = popup_info.value
+            models.get_by_text("sample:latest", exact=True).wait_for()
+            check("separate Models window lists Ollama resources and app associations",
+                  models.evaluate("document.body.classList.contains('solo')") and
+                  models.get_by_text("Ollama disk: 20 GiB free", exact=False).is_visible() and
+                  models.get_by_text("4 GiB of 8 GiB VRAM free", exact=False).is_visible() and
+                  models.get_by_text("LiteLLM · Open WebUI configured", exact=False).is_visible())
+            models.get_by_label("Model source").select_option("hf")
+            models.get_by_label("Hugging Face link").fill("https://huggingface.co/team/sample:Q4_K_M")
+            models.get_by_role("button", name="Check size").click()
+            models.get_by_text("estimated size 1 GiB · 20 GiB free", exact=False).wait_for()
+            models.get_by_role("button", name="Start installation").click()
+            bar = models.get_by_role("progressbar", name="Model operation progress")
+            bar.wait_for()
+            check("Models confirms estimate before starting and renders progress",
+                  calls[0][0] == "preview" and calls[1][0] == "start" and calls[1][1]["size"] == 2**30
+                  and bar.get_attribute("value") == "40")
+            page.get_by_text("Installing model", exact=True).wait_for(timeout=15000)
+            check("model progress is visible from other launcher sections",
+                  page.locator("#services-chips").get_by_text("Installing model", exact=True).is_visible())
+            model_data["job"] = {**model_data["job"], "state": "done"}
+            actual["model_job"] = model_data["job"]
+            models.get_by_text("Model installed", exact=False).wait_for()
+            models.get_by_role("button", name="Use sample:latest for Qwen AUTO").click()
+            models.locator("#models-list li").get_by_text("Qwen AUTO default", exact=False).wait_for()
+            models.once("dialog", lambda dialog: dialog.dismiss())
+            models.get_by_role("button", name="Remove sample:latest").click()
+            check("cancelling removal leaves the model installed",
+                  models.get_by_text("sample:latest", exact=True).is_visible()
+                  and not any(action == "remove" for action, _ in calls))
+            models.once("dialog", lambda dialog: dialog.accept())
+            models.get_by_role("button", name="Remove sample:latest").click()
+            models.get_by_text("No local models are installed.").wait_for()
+            check("Models sends the selected default and confirmed removal",
+                  calls[-2:] == [("default", {"name": "sample:latest"}),
+                                 ("remove", {"name": "sample:latest", "confirm": True})])
             context.close()
 
             anonymous = browser.new_context().new_page()

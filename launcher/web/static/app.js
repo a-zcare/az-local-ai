@@ -312,11 +312,13 @@ function renderStatus() {
     $("btn-pause").disabled = true;
     return;
   }
-  renderChips("services-chips", data.services.map((service) =>
+  const services = data.services.map((service) =>
     chip(service.state === "ready" ? "ok" : service.up ? "warn" : "", service.name,
       `${service.name} · ${t(serviceLabel(service))} · ${t("layout.port")} ${service.port}`
       + (service.id === "ollama" && accountStatus("ollama")?.state === "ready"
-        ? ` · ${aw("modelCount", { count: accountStatus("ollama").models.length })}` : ""))));
+        ? ` · ${aw("modelCount", { count: accountStatus("ollama").models.length })}` : "")));
+  const models = modelStatusChip(data.model_job);
+  renderChips("services-chips", models ? [...services, models] : services);
   const standard = data.agents.filter(({ id }) => ["claude", "codex", "qwen"].includes(id));
   const additional = data.agents.filter(({ id, state }) => !["claude", "codex", "qwen"].includes(id)
     && ["running", "quota", "auth", "network", "key-required", "model-required"].includes(state));
@@ -458,19 +460,14 @@ function homeView() {
         el("div", { id: "home-events" }, eventRows()))), homeActions()];
 }
 
-function stubView(id) {
-  return [el("section", { class: "card empty", "data-stub": id },
-    el("h2", { text: t("stub.title") }), el("p", { text: t(`stub.${id}`) }))];
-}
-
 function renderSection() {
   const id = state.section;
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
-  const view = views[id] ? views[id]() : stubView(id);
+  const view = views[id]();
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
   $("section-body").replaceChildren(...view);
   document.body.dataset.section = id;

@@ -19,6 +19,8 @@ import socket
 import subprocess
 import sys
 
+from models import job_status
+
 HERE = Path(__file__).resolve().parent
 HOME = Path.home()
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
@@ -162,6 +164,7 @@ def collect():
         "agents": agents,
         "runners": [runner_summary(data) for data in runners],
         "aider_open": aider_open(),
+        "model_job": job_status(),
         "local_ai": config_value("LOCAL_AI", "off"),
         # Profiles arrive with task 26 and are off by default.
         "profile": {"enabled": config_value("PROFILES", "off") == "on",
