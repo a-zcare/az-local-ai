@@ -261,7 +261,7 @@ function setupTooltips() {
 }
 
 function agentChip(agent, compact = false) {
-  const cls = { running: "run", ok: "ok", quota: "warn", auth: "bad", network: "bad", execution: "warn" }[agent.state] || "";
+  const cls = { running: "run", ok: "ok", quota: "warn", auth: "bad", network: "bad", execution: "warn", "key-required": "warn", "model-required": "warn" }[agent.state] || "";
   let text = `${agent.name}: ${t(`agent.${agent.state}`)}`;
   const details = [];
   const account = compact && accountStatus(agent.id);
@@ -317,7 +317,14 @@ function renderStatus() {
       `${service.name} · ${t(serviceLabel(service))} · ${t("layout.port")} ${service.port}`
       + (service.id === "ollama" && accountStatus("ollama")?.state === "ready"
         ? ` · ${aw("modelCount", { count: accountStatus("ollama").models.length })}` : ""))));
-  renderChips("agents-chips", [...data.agents.map((agent) => agentChip(agent, true)),
+  const standard = data.agents.filter(({ id }) => ["claude", "codex", "qwen"].includes(id));
+  const additional = data.agents.filter(({ id, state }) => !["claude", "codex", "qwen"].includes(id)
+    && ["running", "quota", "auth", "network", "key-required", "model-required"].includes(state));
+  const extra = additional.length ? [chip(additional.some(({ state }) => state === "running") ? "run" : "warn",
+    t("registry.statusCount", { count: additional.length }),
+    additional.map((agent) => `${agent.name}: ${t(`agent.${agent.state}`)}${agent.retry_at ?
+      ` · ${t("agent.until", { time: timeText(agent.retry_at) })}` : ""}`).join("\n"))] : [];
+  renderChips("agents-chips", [...standard.map((agent) => agentChip(agent, true)), ...extra,
     chip(data.aider_open ? "ok" : "", "Aider", `Aider · ${t(data.aider_open ? "parity.open" : "parity.idle")}`),
     ...accountsChips()]);
   renderChips("runners-chips", data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]);
@@ -352,6 +359,7 @@ async function refreshStatus() {
   updateParityStatus();
   updateRunnerStatus();
   updateMediaStatus();
+  updateAgentRegistryStatus();
   void refreshAccounts();
 }
 
@@ -469,6 +477,7 @@ function renderSection() {
   updateParityStatus();
   updateRunnerStatus();
   updateMediaStatus();
+  updateAgentRegistryStatus();
 }
 
 function renderAll() {

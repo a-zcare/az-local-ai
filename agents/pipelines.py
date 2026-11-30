@@ -367,7 +367,7 @@ def cmd_executors(args):
     entry = executors.save_override(args.id, changes)
     print(json.dumps({args.id: entry}, ensure_ascii=False, indent=2))
     if entry.get("paid") and entry.get("enabled"):
-        print("Платный исполнитель: используется только при ALLOW_PAID=on в ~/.config/az-agents/config.")
+        print("Платный исполнитель: проверьте доступность ключа и модели командой az-agents agents status.")
     return 0
 
 

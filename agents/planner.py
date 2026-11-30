@@ -93,12 +93,12 @@ def call_model(root, request, order=None, attempts_log=None):
     from runner import classify  # same quota/auth classification as the queue
 
     order = order or executors.order_for("analysis")
-    order = [ident for ident in order if not executors.load()[ident].get("local")]
+    registry = executors.load()
+    order = [ident for ident in order if not (registry[ident]["local"] or registry[ident]["paid"])]
     if os.getenv("AZ_PLAN_CMD"):
         order = order[:1] or ["stub"]
     if not order:
         raise PlanError("no enabled analysis executor (Claude/Codex) for planning")
-    registry = executors.load()
     workdir = plans_dir(root) / ".work"
     workdir.mkdir(exist_ok=True)
     env = {key: value for key, value in os.environ.items() if key not in (

@@ -165,10 +165,32 @@ async function loadSettingsLibrary() {
   }
 }
 
+function localSafetySetting() {
+  const toggle = el("input", { type: "checkbox", disabled: true, id: "local-safety",
+    onchange: async () => {
+      toggle.disabled = true;
+      try {
+        const result = await api("/api/settings/local-safety", { method: "PUT", body: { safe_local: toggle.checked } });
+        toggle.checked = result.safe_local;
+      } catch (error) {
+        toggle.checked = !toggle.checked;
+        toast(t("actions.failed", { error: error.message }));
+      } finally {
+        toggle.disabled = false;
+      }
+    } });
+  api("/api/settings/local-safety").then(({ safe_local }) => {
+    toggle.checked = safe_local;
+    toggle.disabled = false;
+  }).catch((error) => toast(t("actions.failed", { error: error.message })));
+  return el("section", { class: "card" }, el("h2", { text: t("registry.localModels") }),
+    checkWithHelp(toggle, t("registry.safeLocal"), t("registry.safeHelp")));
+}
+
 function settingsView() {
   const library = el("div", { id: "settings-library" });
   if (state.library) library.append(...Object.keys(libraryFields).map(libraryCollection));
   else library.textContent = t("settings.loading");
-  return [el("div", { class: "settings-grid" }, interfaceSettings(), defaultSettings(), visibilitySettings(),
+  return [el("div", { class: "settings-grid" }, interfaceSettings(), defaultSettings(), visibilitySettings(), localSafetySetting(),
     el("section", { class: "card settings-library-card" }, el("h2", { text: t("settings.library") }), library))];
 }

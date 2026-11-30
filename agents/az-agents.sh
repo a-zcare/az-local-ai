@@ -3,7 +3,7 @@
 # с автопереключением при исчерпании лимитов и сохранением состояния в .az/HANDOFF.md.
 #
 #   az-agents auto   [--full] [--dir DIR] [--prompt TEXT]   Claude -> Codex -> Qwen -> снова Claude
-#   az-agents run    claude|codex|qwen [--full] [--dir DIR] [--prompt TEXT]
+#   az-agents run    AGENT [--full] [--dir DIR] [--prompt TEXT]
 #   az-agents limits [--probe]          известные лимиты и проверка авторизации без генерации
 #   az-agents local  on|off|status      локальный ИИ: включить/выключить (выгрузить модели)
 #   az-agents reorg  [status]           реорганизация GitHub (runner из ~/az-runner)
@@ -12,6 +12,7 @@
 #   az-agents config                    показать настройки
 #   az-agents status [--json]           services, agents, runners and profile as JSON
 #   az-agents stop-all|resume-all       save or restore queues and local services
+#   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
@@ -51,20 +52,8 @@ CENTER_ROOT="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/nu
 RUNNER="$CENTER_ROOT/agents/runner.py"
 export AZ_STACK_DIR="${AZ_STACK_DIR:-$HOME/local-ai}"
 export QWEN_MODEL
-now() { date +%s; }
+REGISTRY="$CENTER_ROOT/agents/agent_registry.py"
 say() { printf '[az-agents] %s\n' "$*" >&2; }
-blocked_until() { cat "$STATE_DIR/$1.blocked" 2>/dev/null || echo 0; }
-is_blocked() { [ "$(now)" -lt "$(blocked_until "$1")" ]; }
-fmt_time() { date -d "@$1" '+%F %H:%M %Z'; }
-
-agent_enabled() {
-  case "$1" in
-    claude) [[ "${CLAUDE_ENABLED:-on}" == on ]] ;;
-    codex) [[ "${CODEX_ENABLED:-on}" == on ]] ;;
-    qwen) [[ "$LOCAL_AI" == on ]] ;;
-    *) return 1 ;;
-  esac
-}
 
 cmd_setting() {
   local key="${1:-}" value="${2:-}" tmp
@@ -86,30 +75,6 @@ project_lock() {
   lock=$(printf %s "$dir" | sha256sum)
   exec 9>"$STATE_DIR/project-${lock%% *}.lock"
   flock -n 9 || { say "An agent is already working in this project"; return 1; }
-}
-
-with_skills() {
-  local guidance
-  guidance=$(python3 "$CENTER_ROOT/agents/skill_kit.py" preview --provider "$1" --project "$2") || return
-  if [[ -n "$guidance" ]]; then
-    CMD+=("${3:+$3"$'\n\n'"}$guidance")
-  elif [[ -n "$3" ]]; then
-    CMD+=("$3")
-  fi
-}
-
-# Команда интерактивного агента в виде массива
-build_cmd() {  # $1=agent $2=full(0|1) $3=prompt
-  local a=$1 full=$2
-  CMD=()
-  case $a in
-    claude) CMD=(claude); [ "$full" = 1 ] && CMD+=(--dangerously-skip-permissions) ;;
-    codex)  CMD=(codex);  [ "$full" = 1 ] && CMD+=(--dangerously-bypass-approvals-and-sandbox) ;;
-    qwen)   CMD=(env "CODEX_HOME=$QWEN_CODEX_HOME" codex --oss --local-provider ollama -m "$QWEN_MODEL")
-            ;;
-    *) echo "неизвестный агент: $a" >&2; return 1 ;;
-  esac
-  return 0
 }
 
 handoff() {  # $1=dir $2=from $3=reason $4=transcript $5=prompt
@@ -136,14 +101,13 @@ handoff() {  # $1=dir $2=from $3=reason $4=transcript $5=prompt
 # The monitor reads the streamed terminal output and never sends a model request.
 run_session() {
   local agent=$1 full=$2 dir=$3 prompt=$4 logfile rc child watcher
-  build_cmd "$agent" "$full" "$prompt" && with_skills "$agent" "$dir" "$prompt" || return 1
-  logfile=$(mktemp "$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$agent.XXXXXXXX.log")
+  logfile=$(mktemp "$LOG_DIR/$(date +%Y%m%d-%H%M%S)-$agent.XXXXXXXX.log") || return
   cd "$dir" || return 1
-  script -qfec "$(printf '%q ' "${CMD[@]}")" "$logfile" </dev/tty >/dev/tty &
+  python3 "$REGISTRY" launch "$agent" "$full" "$prompt" "$logfile" </dev/tty >/dev/tty &
   child=$!
   (
     while kill -0 "$child" 2>/dev/null; do
-      if [[ "$agent" != qwen ]] && python3 "$RUNNER" --observe "$agent" "$logfile" 0; then
+      if python3 "$RUNNER" --observe "$agent" "$logfile" 0; then
         kill -TERM "$child" 2>/dev/null || true
         break
       fi
@@ -162,39 +126,39 @@ run_session() {
 }
 
 cmd_auto() {
-  local full=$1 dir=$2 prompt=$3 a next rc order
-  order=$(python3 "$RUNNER" --order) || return
-  while true; do
+  local full=$1 dir=$2 prompt=$3 a next rc order max attempts=0 tried=" "
+  max=$(python3 "$REGISTRY" auto-attempts) || return
+  while (( attempts < max )); do
+    order=$(python3 "$REGISTRY" auto-order "$LOCAL_OK" "$STATE_DIR") || return
     next=
     for a in $order; do
-      if [[ "$a" == qwen && "$LOCAL_OK" != 1 ]]; then continue; fi
-      if [[ "${AUTO_SWITCH:-on}" == off ]] && is_blocked "$a"; then
-        say "Configured agent $a is on cooldown"
-        return 3
-      fi
-      agent_enabled "$a" && ! is_blocked "$a" || continue
-      if [[ "$a" == qwen ]]; then
-        python3 "$RUNNER" --qwen-ready || continue
-      else
-        command -v "$a" >/dev/null || continue
-      fi
+      [[ "$tried" != *" $a "* ]] || continue
       next=$a
       break
     done
     if [[ -z "$next" ]]; then
+      if ! python3 "$REGISTRY" auto-switch; then
+        say "Configured agent unavailable"
+        return 3
+      fi
       say "Подходящие агенты недоступны. Повтор через 30 секунд."
+      tried=" "
       sleep 30
       continue
     fi
+    tried+="$next "
+    (( attempts += 1 ))
     say "Агент $next, проект $dir"
     run_session "$next" "$full" "$dir" "$prompt"; rc=$?
-    [[ "$rc" == 10 && "${AUTO_SWITCH:-on}" == on ]] || return "$rc"
-    printf -v prompt '%s' "Продолжи задачу из .az/HANDOFF.md. Проверь STATE.md, ledger и git diff."
+    [[ "$rc" == 10 ]] && python3 "$REGISTRY" auto-switch || return "$rc"
+    prompt="Продолжи задачу из .az/HANDOFF.md. Проверь STATE.md, ledger и git diff."
   done
+  say "Достигнут максимум попыток"
+  return 3
 }
 
 cmd_limits() {
-  python3 "$RUNNER" --status | sed -n '/^claude:/p; /^codex:/p'
+  python3 "$RUNNER" --status | sed -n '/^[a-z][a-z0-9-]*:/p'
   if [[ "$1" == 1 ]]; then
     echo "Claude auth:"
     if command -v claude >/dev/null; then
@@ -256,6 +220,7 @@ if [[ "$sub" == stop-all || "$sub" == resume-all ]]; then
   exec python3 "$CENTER_ROOT/agents/session.py" "$sub" "${raw_args[@]}"
 fi
 case "$sub" in
+  agents) exec python3 "$REGISTRY" "${raw_args[@]}" ;;
   accounts) exec python3 "$CENTER_ROOT/agents/accounts.py" "${raw_args[@]}" ;;
   runner-window) exec python3 "$CENTER_ROOT/agents/runner_window.py" "${raw_args[@]}" ;;
   plan|queue|handoff|scenario|executors|inbox)
@@ -302,13 +267,12 @@ case $sub in
     exit "$rc" ;;
   ui) exec python3 "$CENTER_ROOT/launcher/web/server.py" "${POS[@]:-serve}" ;;
   auto)   project_lock "$DIR" && cmd_auto "$FULL" "$DIR" "$PROMPT" ;;
-  run)    a="${POS[0]:-claude}"; agent_enabled "$a" || { echo "Agent disabled in AZ AI Center settings"; exit 1; }
-          if [[ "$a" == qwen ]] && ! python3 "$RUNNER" --qwen-ready; then
+  run)    a="${POS[0]:-claude}"
+          if [[ "$a" == qwen && "$LOCAL_AI" == on ]] && ! python3 "$RUNNER" --qwen-ready; then
             systemctl is-active --quiet ollama || sudo -n systemctl start ollama
-            python3 "$RUNNER" --qwen-ready || { say "Ollama or $QWEN_MODEL unavailable"; exit 1; }
+            python3 "$RUNNER" --qwen-ready || { say "Ollama or the configured model is unavailable"; exit 1; }
           fi
-          project_lock "$DIR" && build_cmd "$a" "$FULL" "$PROMPT" &&
-            with_skills "$a" "$DIR" "$PROMPT" && cd "$DIR" && exec "${CMD[@]}" ;;
+          project_lock "$DIR" && cd "$DIR" && exec python3 "$REGISTRY" launch "$a" "$FULL" "$PROMPT" ;;
   aider) cmd_aider "$DIR" ;;
   setting) cmd_setting "${POS[@]}" ;;
   limits|auth) [[ "$sub" != auth ]] || PROBE=1; cmd_limits "$PROBE" ;;

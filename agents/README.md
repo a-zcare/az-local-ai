@@ -114,7 +114,7 @@ az-agents queue pause|resume TASK
 `qwen` (локальная модель через Ollama), `comfyui` (изображения) и `deepseek`.
 У каждого есть приоритет (меньше — раньше), роли (`analysis`, `coding`, `images`,
 `audit`, `tests`, `report`) и порядок переключения. Изменения пишутся в
-`~/.config/az-agents/executors.json`:
+`~/.config/az-agents/agents.json`, прежний `executors.json` читается как слой настроек:
 
 ```bash
 az-agents executors set codex priority=0
@@ -122,9 +122,11 @@ az-agents executors set qwen model=qwen3.5:9b
 az-agents executors set comfyui 'argv=["/path/to/approved-comfy-script"]'
 ```
 
-DeepSeek платный и выключен: он используется только после `enabled=true`, `argv`
-и `ALLOW_PAID=on` в `~/.config/az-agents/config`. Локальная текстовая модель берёт
-только роли `audit` и `tests`; критичная задача уходит ей только с `ALLOW_WEAK=yes`
+DeepSeek платный и по умолчанию выключен. Выберите модель и включите его в
+разделе «Агенты» после ввода ключа в «Аккаунтах». Старые командные адаптеры
+с `paid=true` по-прежнему учитывают `ALLOW_PAID=on`. Использование платных
+исполнителей в задачах `CRITICAL=yes` разрешается отдельной галочкой в «Агентах».
+Локальная текстовая модель берёт только роли `audit` и `tests`; критичная задача уходит ей только с `ALLOW_WEAK=yes`
 или при явном `EXECUTOR=qwen`. ComfyUI запускается только после настройки `argv`.
 
 Заголовки задачи (все необязательны; без `ROLE`/`EXECUTOR` задача выполняется
