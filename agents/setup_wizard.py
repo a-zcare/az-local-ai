@@ -304,7 +304,7 @@ def install_script(step, details):
             packages = {"script": "util-linux", "ss": "iproute2"}
             return "sudo apt-get update\nsudo apt-get install " + " ".join(packages.get(name, name) for name in missing)
         if shutil.which("dnf"):
-            packages = {"script": "util-linux", "ss": "iproute"}
+            packages = {"script": "/usr/bin/script", "ss": "iproute"}
             return "sudo dnf install " + " ".join(packages.get(name, name) for name in missing)
     if step == "node":
         return node_install()

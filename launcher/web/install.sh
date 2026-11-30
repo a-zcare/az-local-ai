@@ -49,7 +49,7 @@ if (( native && !browser_only )) && [[ "$mode" == install ]]; then
                 gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-ayatanaappindicator3-0.1 xdg-utils util-linux iproute2
         elif command -v dnf >/dev/null; then
             sudo dnf install python3 python3-pip python3-gobject python3-cairo gtk3 \
-                webkit2gtk4.1 libayatana-appindicator-gtk3 xdg-utils util-linux iproute
+                webkit2gtk4.1 libayatana-appindicator-gtk3 xdg-utils /usr/bin/script iproute
         else
             echo 'Install Python venv, GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator, or use --browser-only.' >&2
             exit 1
