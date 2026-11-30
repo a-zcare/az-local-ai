@@ -16,6 +16,10 @@ updates:
         versions: [">=3,<4"]
       - dependency-name: "spacy-curated-transformers"
         versions: [">=2,<3"]
+      - dependency-name: "curated-transformers"
+        versions: [">=2,<3"]
+      - dependency-name: "rfc3986"
+        versions: [">=2,<3"]
     schedule:
       interval: "weekly"
   - package-ecosystem: "pip"
@@ -24,5 +28,7 @@ updates:
       # The current PaddleX OCR extra requires OpenCV Contrib 4.10.
       - dependency-name: "opencv-contrib-python"
         versions: [">=5,<6"]
+      - dependency-name: "mcp"
+        versions: [">=2,<3"]
     schedule:
       interval: "weekly"
