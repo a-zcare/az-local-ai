@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from test_release import ROOT, configuration, snapshot, stack
+os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, terminals or Explorer during tests
 
 
 def local_origin(value):

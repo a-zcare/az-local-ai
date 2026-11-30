@@ -712,3 +712,39 @@ class WebUpdateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DesktopLaunchGuardTests(unittest.TestCase):
+    """Automated runs must never open VS Code, terminals or Explorer on the owner's desktop."""
+
+    def setUp(self):
+        import importlib, tempfile
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.env = patch.dict(os.environ, {"XDG_STATE_HOME": self.tmp.name})
+        self.env.start(); self.addCleanup(self.env.stop)
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "launcher" / "web"))
+        import desktop
+        self.desktop = importlib.reload(desktop)
+
+    def test_automated_runs_never_start_programs(self):
+        with patch.dict(os.environ, {"AZ_NO_DESKTOP_LAUNCH": "1"}), \
+             patch.object(self.desktop.subprocess, "Popen") as popen, \
+             patch.object(self.desktop, "windows_script") as script:
+            for _ in range(5):
+                self.desktop.launch([["code", "."]], "/tmp")
+                self.desktop.open_folder("/tmp")
+            popen.assert_not_called(); script.assert_not_called()
+        log = Path(self.tmp.name, "az-agents", "desktop-launches.log").read_text().splitlines()
+        self.assertEqual(len(log), 10)
+        self.assertIn("automated-run", log[0])
+
+    def test_repeated_identical_launch_runs_once(self):
+        with patch.dict(os.environ, {"AZ_NO_DESKTOP_LAUNCH": ""}), \
+             patch.object(self.desktop.subprocess, "Popen") as popen, \
+             patch.object(self.desktop, "windows_script") as script, \
+             patch.object(self.desktop.shutil, "which", return_value="/usr/bin/xterm"), \
+             patch.object(self.desktop, "WSL", None):
+            for _ in range(5):
+                self.desktop.launch([["code", "."]], "/tmp")
+            self.assertEqual(popen.call_count + script.call_count, 1)

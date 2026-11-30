@@ -69,7 +69,47 @@ def startup(action):
     return windows_script(f"$action = '{action}';\n{script}")
 
 
+# Guard against opening real desktop programs from automated runs.
+# AZ_NO_DESKTOP_LAUNCH=1 is exported by the runner for every agent and by the test
+# harness: launches are recorded instead of opening VS Code, terminals or Explorer.
+# Identical launches within LAUNCH_DEDUP_SEC are ignored (double clicks, runaway loops).
+LAUNCH_DEDUP_SEC = float(os.environ.get("AZ_LAUNCH_DEDUP_SEC", "15"))
+_recent_launches = {}
+
+
+def _launch_log():
+    base = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "az-agents"
+    base.mkdir(parents=True, exist_ok=True)
+    return base / "desktop-launches.log"
+
+
+def suppressed(kind, detail):
+    """True when this launch must not open a real program (and why it is recorded)."""
+    import time
+    reason = None
+    if os.environ.get("AZ_NO_DESKTOP_LAUNCH") == "1":
+        reason = "automated-run"
+    else:
+        key = json.dumps([kind, detail], sort_keys=True, default=str)
+        now = time.monotonic()
+        last = _recent_launches.get(key)
+        if last is not None and now - last < LAUNCH_DEDUP_SEC:
+            reason = "duplicate"
+        else:
+            _recent_launches[key] = now
+    if reason:
+        try:
+            with _launch_log().open("a", encoding="utf-8") as log:
+                log.write(json.dumps({"kind": kind, "detail": detail, "skipped": reason}, default=str) + "\n")
+        except OSError:
+            pass
+        return True
+    return False
+
+
 def open_folder(path):
+    if suppressed("open-folder", str(path)):
+        return
     if WSL:
         subprocess.Popen(["explorer.exe", "."], cwd=path, stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -79,6 +119,8 @@ def open_folder(path):
 
 
 def launch(commands, cwd, *, aider=False):
+    if suppressed("launch", {"commands": commands, "cwd": str(cwd), "aider": aider}):
+        return
     # Carry the arguments through terminal launchers as one ASCII word. Interactive
     # programs themselves receive an argument vector, including project paths.
     payload = base64.urlsafe_b64encode(json.dumps({
