@@ -85,6 +85,48 @@ selecting an enabled adapter receives its key through the named environment vari
 Configure the adapter to use that variable directly and treat it as sensitive.
 The runner masks exact occurrences of the key in adapter output before logging it.
 
+## Agents
+
+**Agents** uses the same registry as Runner and `az-agents auto`. Use the up and
+down buttons to set the default fallback order. Roles and explicit stage choices
+still apply. Each agent has an enable switch and a model field. Leave the model
+empty to use the CLI's default for the built-in subscription or local adapters.
+Qwen also requires the launcher-wide local AI switch and an installed model.
+Save the cooldown and attempt limit in **Agents**. A later reported provider reset
+extends the cooldown. Returning a failed task to the queue starts a new attempt budget.
+
+DeepSeek and other API providers are paid. Set a spending limit with the provider
+before enabling an agent. Choose a model supported by that provider's Responses
+API and enter the key in **Accounts**. Keys are supplied via environment only.
+The **Allow paid agents to receive critical tasks** checkbox is off by default.
+Detaching Agents and setting its visibility work through the standard sidebar and
+**Settings → Interface** controls.
+
+Add a custom command with one argument array for the terminal and one for Runner.
+The adapter receives the prompt as the last argument, the configured model as
+`AZ_AGENT_MODEL`, and a selected credential in its named `*_API_KEY` variable.
+Enter quota markers as literal phrases, one per line. Use the Codex API adapter
+for an HTTPS endpoint that implements the OpenAI Responses API.
+[DeepSeek Codex integration](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/)
+
+**Settings → Local models** has an optional safety instruction. It is off by
+default. Built-in Qwen receives it through Codex's developer instructions. A
+custom local text adapter must forward `AZ_AGENT_SYSTEM_INSTRUCTIONS` as its
+system instruction. The launcher does not filter content. Cloud provider
+policies apply as usual.
+
+`az-agents agents status|save|order|preferences` returns JSON. Writes read one JSON
+object on stdin and save settings to `~/.config/az-agents/agents.json`, or the
+equivalent under `$XDG_CONFIG_HOME`. Existing `executors.json` overrides and legacy
+switches are read as defaults. A saved agent order takes priority over the legacy
+global default. For an unchanged classic installation, run the new CLI from the
+web runtime. For example, to inspect the registry:
+
+```sh
+runtime="${XDG_DATA_HOME:-$HOME/.local/share}/az-ai-center/web/current"
+AZ_CENTER_ROOT="$runtime" bash "$runtime/agents/az-agents.sh" agents status
+```
+
 ## Runner
 
 Open **Task queues** and select a runner. Set `RUNNER_HOMES` to a colon-separated

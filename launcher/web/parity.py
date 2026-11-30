@@ -226,6 +226,14 @@ def dispatch(group, data, run, cli, config, write, log_file):
             elif value not in ("on", "off"):
                 raise ValueError("Select on or off.")
             return output(*run("setting", key, value))
+        if action == "registered":
+            ident = field(data, "id")
+            if not re.fullmatch(r"[a-z][a-z0-9-]{0,31}", ident) or ident in ("auto", "script"):
+                raise ValueError("Invalid agent ID.")
+            folder = desktop.project_path(field(data, "path", empty=True))
+            desktop.launch([cli("run", ident, "--safe", "--dir", folder)], folder)
+            write(project_file(config), folder + "\n")
+            return output(project=folder)
         if action in (*AGENTS, "auto", "aider", "continue"):
             folder = desktop.project_path(field(data, "path", empty=True))
             args = ["--full" if data.get("full") is True else "--safe", "--dir", folder]

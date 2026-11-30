@@ -307,6 +307,31 @@ esac""",
         if log_path.exists():
             self.assertTrue(key not in log_path.read_text())
 
+    def test_agents_registry_and_settings_visibility(self):
+        header = {"X-AZ-UI": "1"}
+        path = "/api/agents/"
+        stored = self.config / "az-agents/agents.json"
+        self.addCleanup(stored.unlink, missing_ok=True)
+        self.assertEqual(self.call(path + "status", auth=None)[0], 401)
+        data = json.loads(self.call(path + "status")[2])
+        self.assertFalse(data["preferences"]["safe_local"])
+        self.assertFalse(data["preferences"]["allow_critical_paid"])
+        self.assertEqual(self.call(path + "save", "POST", {"id": "deepseek", "values": {
+            "model": "fixture", "enabled": True}}, header)[0], 400)
+        code, _, body = self.call(path + "order", "POST", {"order": ["codex", "claude"]}, header)
+        self.assertEqual(code, 200, body)
+        self.assertEqual([agent["id"] for agent in json.loads(body)["agents"]][:2], ["codex", "claude"])
+        self.assertEqual(stat.S_IMODE(stored.stat().st_mode), 0o600)
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"agents": False}}, header)[0], 200)
+        try:
+            self.assertEqual(self.call(path + "status")[0], 403)
+            self.assertEqual(self.call(path + "order", "POST", {"order": ["claude"]}, header)[0], 403)
+            code, _, body = self.call("/api/settings/local-safety", "PUT", {"safe_local": True}, header)
+            self.assertEqual(code, 200, body)
+            self.assertEqual(json.loads(body), {"safe_local": True})
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"agents": True}}, header)
+
     def test_body_size_limit(self):
         status, _, _ = self.call("/api/ui", "PUT", {"lang": "x" * 70000}, {"X-AZ-UI": "1"})
         self.assertEqual(status, 413)

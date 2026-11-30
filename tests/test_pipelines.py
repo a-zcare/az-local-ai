@@ -1,6 +1,8 @@
 """Runner pipelines: plan from a request, queue state, executors, handoff, scenarios."""
 import json
 import os
+import secrets
+import shlex
 from pathlib import Path
 import subprocess
 import sys
@@ -469,6 +471,96 @@ class ExecutorTests(Base):
         self.assertNotIn("deepseek", executors.order_for("coding"))  # still needs ALLOW_PAID=on
         self.assertEqual(self.cli("executors", "set", "codex", "priority=0").returncode, 0)
         self.assertEqual(executors.order_for("coding"), ["codex", "claude"])
+
+    def agent_cli(self, *args, data=None):
+        env = self.env | {"HOME": str(self.tmp), "AZ_CENTER_ROOT": str(ROOT), "AZ_LOG_DIR": str(self.tmp / "logs")}
+        return subprocess.run(["bash", str(AGENTS / "az-agents.sh"), *args], env=env,
+                              input=json.dumps(data) if data is not None else "", capture_output=True,
+                              text=True, timeout=15)
+
+    def registry(self, action, data):
+        result = self.agent_cli("agents", action, data=data)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return json.loads(result.stdout)
+
+    def test_shared_order_and_literal_quota_fallback_for_runner_and_auto(self):
+        marker = "fixture allowance consumed"
+        for ident, command in (
+            ("first", ["/bin/sh", "-c", f"echo '{marker}'; exit 1", "--"]),
+            ("second", ["/bin/sh", "-c", "echo success > result", "--"]),
+            ("disabled", ["/bin/sh", "-c", "touch unexpected", "--"]),
+        ):
+            self.registry("save", {"id": ident, "values": {"enabled": ident != "disabled", "title": ident,
+                          "roles": ["coding"], "limit_markers": [marker], "argv": command,
+                          "interactive_argv": command}})
+        self.registry("order", {"order": ["disabled", "first", "second", "claude", "codex", "qwen"]})
+        self.registry("preferences", {"max_attempts": 2, "cooldown_seconds": 60})
+        (self.queue / "pending/example.md").write_text(
+            f"REPO={self.repo}\nROLE=coding\nOUTPUT=result\n\nWork\n")
+        result = self.runner()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("STOP: first; quota", (self.repo / ".az/example.ledger.md").read_text())
+        self.assertIn("DONE: second", (self.repo / ".az/example.ledger.md").read_text())
+        self.assertFalse((self.repo / "unexpected").exists())
+        self.assertGreater(int((self.queue / "state/first.blocked").read_text()), time.time())
+        (self.queue / "state/first.blocked").unlink()
+        (self.repo / "result").unlink()
+        env = self.env | {"HOME": str(self.tmp), "AZ_CENTER_ROOT": str(ROOT), "AZ_LOG_DIR": str(self.tmp / "logs")}
+        command = ["bash", str(AGENTS / "az-agents.sh"), "auto", "--dir", str(self.repo), "--prompt", "Fixture"]
+        auto = subprocess.run(["script", "-qec", shlex.join(command), "/dev/null"], env=env,
+                              stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15)
+        self.assertEqual(auto.returncode, 0, auto.stdout + auto.stderr)
+        self.assertLess(auto.stdout.index("Агент first"), auto.stdout.index("Агент second"))
+        self.assertFalse((self.repo / "unexpected").exists())
+        self.assertTrue((self.repo / "result").is_file())
+
+    def test_deepseek_key_and_critical_task_gate(self):
+        enable = {"id": "deepseek", "values": {"enabled": True, "model": "fixture-model"}}
+        self.assertEqual(self.agent_cli("agents", "save", data=enable).returncode, 1)
+        key = secrets.token_urlsafe(36)
+        account = self.agent_cli("accounts", "save-key", data={"provider": "deepseek", "key": key})
+        self.assertEqual(account.returncode, 0, account.stdout)
+        self.registry("save", enable)
+        self.registry("order", {"order": ["deepseek", "claude", "codex"]})
+        bin_dir = self.tmp / "bin"
+        bin_dir.mkdir()
+        codex = bin_dir / "codex"
+        codex.write_text("#!/usr/bin/env python3\nimport os, sys\n"
+                         "key = os.environ['DEEPSEEK_API_KEY']\n"
+                         "assert all(key not in arg for arg in sys.argv)\n"
+                         "assert 'model_providers.az_api.base_url=\"https://api.deepseek.com\"' in sys.argv\n"
+                         "print(key)\n")
+        codex.chmod(0o700)
+        self.env.update(HOME=str(self.tmp), PATH=f"{bin_dir}:{self.env['PATH']}")
+        for name in ("critical", "opted-in", "removed"):
+            if name == "opted-in":
+                self.registry("preferences", {"allow_critical_paid": True})
+            if name == "removed":
+                self.assertEqual(self.agent_cli("accounts", "remove-key", data={"provider": "deepseek"}).returncode, 0)
+            (self.queue / f"pending/{name}.md").write_text(
+                f"REPO={self.repo}\nROLE=coding\nCRITICAL=yes\nVERIFY=true\n\nFixture\n")
+            result = self.runner()
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for name, agent in (("critical", "claude"), ("opted-in", "deepseek"), ("removed", "claude")):
+            log, = (self.queue / "logs").glob(f"{name}.{agent}.*.log")
+            self.assertTrue(key not in log.read_text())
+        self.assertIn("[REDACTED]", (self.queue / "logs/opted-in.deepseek.1.log").read_text())
+
+    def test_local_safety_instruction_and_explicit_attempt_cap(self):
+        from agent_registry import adapter_env, codex_options
+        registry = executors.load()
+        self.assertNotIn("AZ_AGENT_SYSTEM_INSTRUCTIONS", adapter_env(registry["qwen"]))
+        self.assertEqual(codex_options(registry["qwen"]), [])
+        self.registry("preferences", {"safe_local": True, "max_attempts": 1})
+        self.assertIn("developer_instructions=", " ".join(codex_options(registry["qwen"])))
+        self.assertNotIn("AZ_AGENT_SYSTEM_INSTRUCTIONS", adapter_env(registry["codex"]))
+        self.env["STUB_CLAUDE"] = "quota"
+        (self.queue / "pending/example.md").write_text(f"REPO={self.repo}\nROLE=coding\nOUTPUT=result.md\n\nFixture\n")
+        self.assertEqual(self.runner().returncode, 4)
+        self.assertEqual(self.called(), ["claude"])
+        self.assertEqual(self.runner("retry", "--task", "example").returncode, 0)
+        self.assertEqual(self.runner().returncode, 0)
+        self.assertEqual(self.called(), ["claude", "codex"])
 
     def test_legacy_tasks_unchanged_and_sorted_by_name(self):
         for name in ("b-legacy", "a-legacy"):

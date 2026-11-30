@@ -213,18 +213,6 @@ function launchAgent(action, path, button, full = false, local = false) {
   });
 }
 
-function agentSettings() {
-  const form = el("div", { class: "parity-fields" });
-  for (const [key, value] of Object.entries(state.parity.settings)) {
-    const input = key === "AGENT_ORDER" ? el("input", { type: "text", value }) :
-      optionList([["on", p("on")], ["off", p("off")]], value, { id: `agent-setting-${key}` });
-    form.append(el("div", { class: "parity-setting" }, inputField(key, input, key === "AGENT_ORDER" ? null : t(`layout.help.${key}`)),
-      actionButton("save", (event) => perform("agent", "setting", { key, value: input.value }, event.currentTarget,
-        () => { state.parity.settings[key] = input.value; }))));
-  }
-  return form;
-}
-
 function agentsView() {
   const full = el("input", { type: "checkbox", id: "parity-full", checked: state.ui.defaults.permissions === "full",
     onchange: () => { if (full.checked && !window.confirm(p("fullConfirm"))) full.checked = false; } });
@@ -242,11 +230,11 @@ function agentsView() {
           checkWithHelp(local, p("allowQwen"), t("layout.qwenHelp"))),
       actions(...["auto", "claude", "codex", "qwen"].map((name) =>
         actionButton(name, (event) => start(name, event), { "data-action": name, class: name === "auto" ? "btn primary" : "btn" })))),
-      card("agentSettings", agentSettings(),
+      el("div", { class: "settings-editor" }, card("agentSettings",
         actionButton("localAI", (event) => {
           const value = state.status?.local_ai === "on" ? "off" : "on";
           if (value === "off" && !window.confirm(p("localConfirm"))) return;
-          return perform("agent", "local", { value }, event.currentTarget);
+          return perform("agent", "local", { value }, event.currentTarget, () => refreshAgentRegistry());
         }, { id: "parity-local-toggle", "aria-describedby": "local-toggle-help", title: t("layout.localHelp") }),
         el("p", { id: "local-toggle-help", class: "help", text: t("layout.localHelp") })),
       state.parity.windows ? card("signInStartup",
@@ -256,8 +244,8 @@ function agentsView() {
               const extra = $("parity-extra");
               if (extra) extra.textContent = p(result.startup);
             })))))
-        : null),
-    reportBox(),
+        : null)),
+    agentRegistryView(), reportBox(),
   ];
 }
 

@@ -490,3 +490,9 @@ body.solo .sidebar { display: none; }
 @container (max-width: 48rem) {
   .runner-monitor { grid-template-columns: minmax(0, 1fr); }
 }
+
+.agent-registry-list { list-style: none; padding: 0; margin: 1rem 0; }
+.agent-registry-list > li { border-block-start: 1px solid var(--line); padding: .75rem 0; }
+.agent-registry-row { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; overflow-wrap: anywhere; }
+.agent-registry-row .parity-actions { margin-inline-start: auto; }
+.agent-paid { color: var(--warn); }

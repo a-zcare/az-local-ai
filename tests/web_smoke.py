@@ -271,7 +271,28 @@ def main():
             page.wait_for_function("(folder) => document.getElementById('default-folder').defaultValue === folder", arg=str(folder))
             page.locator(".nav-item[data-section='agents'] .nav-link").click()
             check("default folder is used in Agents", page.locator("#parity-project").input_value() == str(folder))
+            registry = page.locator("#agent-registry")
+            registry.locator("[data-agent='deepseek']").wait_for()
+            check("paid-provider warning is visible", registry.get_by_text(
+                "DeepSeek and API agents are paid", exact=False).is_visible(), registry.inner_text()[:500])
+            page.locator("[data-agent='codex'] [data-move='down']").click()
+            page.wait_for_function("document.querySelector('#agent-registry [data-agent]').dataset.agent === 'claude'")
+            deepseek = page.locator("[data-agent='deepseek']")
+            deepseek.locator("summary").click()
+            deepseek.get_by_label("Model").fill("fixture-model")
+            deepseek.get_by_label("Enabled").check()
+            deepseek.get_by_role("button", name="Save").click()
+            page.get_by_text("Save the API key in Accounts before enabling this agent.", exact=False).wait_for()
+            check("Agents reorder and DeepSeek key requirement", deepseek.get_by_label("Enabled").is_checked())
+
             page.locator(".nav-item[data-section='settings'] .nav-link").click()
+
+            safe = page.get_by_label("Safe mode for local models")
+            safe.wait_for()
+            check("local safety defaults to off", not safe.is_checked())
+            safe.check()
+            page.wait_for_function("document.querySelector('#local-safety:checked:not(:disabled)') !== null")
+            check("local safety can be saved", safe.is_checked())
 
             def editor(collection):
                 panel = page.locator(f"[data-collection='{collection}']")

@@ -150,7 +150,7 @@ def collect():
     agents = []
     primary = next((data for data in runners if "agents" in data), None)
     for item in (primary or {}).get("agents", []):
-        agent = dict(item, name=AGENT_NAMES.get(item["id"], item["id"]))
+        agent = dict(item, name=AGENT_NAMES.get(item["id"], item.get("name", item["id"])))
         for data in runners:  # an agent busy in any runner is shown as running
             current = data.get("current") or {}
             if data.get("active") and current.get("status") == "running" and current.get("agent") == item["id"]:

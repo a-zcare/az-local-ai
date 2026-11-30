@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added a shared agent registry for Runner and interactive AUTO, with model selection,
+  fallback order, cooldown, attempt limits, custom command adapters and paid Codex API
+  adapters. Paid API use is opt-in, including an explicit gate for critical tasks.
+- Added an opt-in safety instruction for local text models.
+
 - Added Accounts for CLI sign-in, GitHub scopes, local Ollama models, and masked
   API key management. Configured runner adapters receive their key via the environment.
 

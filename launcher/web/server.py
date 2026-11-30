@@ -54,7 +54,7 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-19"
+VERSION = "0.1.0-20"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -220,6 +220,17 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return self.send(HTTPStatus.BAD_GATEWAY if action == "status" else HTTPStatus.BAD_REQUEST, error)
 
+    def agents_command(self, action, data=None, *, preferences_only=False):
+        cli_action = "status" if preferences_only and data is None else action
+        try:
+            rc, out, _ = az_agents("agents", cli_action, input_text=json.dumps(data) if data is not None else None)
+            body = self.parse(out)
+            if rc == 0 and preferences_only:
+                body = {"safe_local": body["preferences"]["safe_local"]}
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to read the agent registry."})
+        return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, body)
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -255,6 +266,12 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
             return self.send(code, body)
+        if url.path == "/api/settings/local-safety":
+            return self.agents_command("status", preferences_only=True)
+        if url.path == "/api/agents/status":
+            if not settings.load_ui(UI_FILE)["sections"]["agents"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Agents is disabled in Settings."})
+            return self.agents_command("status")
         if url.path == "/api/accounts/status":
             if not settings.load_ui(UI_FILE)["sections"]["accounts"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Accounts is disabled in Settings."})
@@ -316,6 +333,17 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON request."})
         ui = settings.load_ui(UI_FILE)
+        if path == "/api/settings/local-safety" and self.command == "PUT":
+            if data.keys() != {"safe_local"} or type(data["safe_local"]) is not bool:
+                return self.send(HTTPStatus.BAD_REQUEST, {"error": "Expected a local safety setting."})
+            return self.agents_command("preferences", data, preferences_only=True)
+        if path.startswith("/api/agents/") and self.command == "POST":
+            if not ui["sections"]["agents"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Agents is disabled in Settings."})
+            action = path.removeprefix("/api/agents/")
+            if action in ("preferences", "order", "save"):
+                return self.agents_command(action, data)
+            return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
         if path.startswith("/api/accounts/") and self.command == "POST":
             if not ui["sections"]["accounts"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Accounts is disabled in Settings."})

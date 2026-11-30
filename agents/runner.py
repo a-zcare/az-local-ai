@@ -81,13 +81,15 @@ def reported_reset(line, now):
         return None
 
 
-def classify(lines, rc, now, include_reset=False):
+def classify(lines, rc, now, include_reset=False, markers=(), cooldown=None):
     clean = [ANSI.sub("", line).strip().removeprefix("^@").lstrip("\x00")
              for line in lines]
     for line in reversed(clean):
-        if LIMIT.search(line):
+        if LIMIT.search(line) or any(marker.casefold() in line.casefold() for marker in markers):
             reset = reported_reset(line, now)
-            decision = ("quota", reset + 10 if reset else now + COOLDOWN)
+            retry = (reset + 10 if reset else now + COOLDOWN) if cooldown is None else max(
+                now + cooldown, reset + 10 if reset else 0)
+            decision = ("quota", retry)
             return (*decision, reset) if include_reset else decision
     if rc:
         for kind, pattern, delay in (("auth", AUTH, 900), ("network", NETWORK, 60)):
@@ -104,16 +106,10 @@ def local_config(name, default):
     return os.getenv(name, match.group(1) if match else default)
 
 
-def agent_enabled(agent):
-    if agent == "qwen":
-        return local_config("LOCAL_AI", "off") == "on"
-    return local_config(f"{agent.upper()}_ENABLED", "on") == "on"
-
-
-def agent_order(value):
+def agent_order(value, registry=AGENTS):
     order = [part.strip() for part in value.split(",")]
-    if not order or len(set(order)) != len(order) or any(agent not in AGENTS for agent in order):
-        raise ValueError("ORDER must list distinct agents: claude,codex,qwen")
+    if not order or len(set(order)) != len(order) or any(agent not in registry for agent in order):
+        raise ValueError("ORDER must list distinct registry agents")
     return order
 
 
@@ -161,15 +157,10 @@ def command(agent, full, config=None):
             "--local-provider", "ollama", "-m", model(config), "--sandbox", "workspace-write"]
 
 
-def run(argv, repo, logfile, *lock_fds, timeout=None, api_credential=None):
+def run(argv, repo, logfile, *lock_fds, timeout=None, api_credential=None, entry=None):
     tail = deque(maxlen=80)
-    env = os.environ.copy()
-    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
-                 "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "DEEPSEEK_API_KEY", "CLAUDECODE"):
-        env.pop(name, None)
-    if api_credential:
-        name, value = api_credential
-        env[name] = value
+    from agent_registry import adapter_env
+    env = adapter_env(entry or {}, api_credential)
     try:
         with logfile.open("x", encoding="utf-8", buffering=1) as stream:
             with subprocess.Popen(argv, cwd=repo, env=env, stdin=subprocess.DEVNULL,
@@ -191,7 +182,7 @@ def run(argv, repo, logfile, *lock_fds, timeout=None, api_credential=None):
                 try:
                     for line in proc.stdout:
                         if api_credential:
-                            line = line.replace(value, "[REDACTED]")
+                            line = line.replace(api_credential[1], "[REDACTED]")
                         stream.write(line)
                         print(line, end="", flush=True)
                         tail.append(line)
@@ -315,8 +306,7 @@ def last_attempt(name, counter):
 def candidates_for(name, config, target, category, override_order, deterministic):
     """[(executor id, backend, registry entry)] in try order.
 
-    Tasks without ROLE/EXECUTOR headers or a handoff keep the original
-    claude/codex/qwen selection unchanged.
+    Legacy tasks retain their category preferences until an explicit order is saved.
     """
     import executors
     import handoff
@@ -324,18 +314,32 @@ def candidates_for(name, config, target, category, override_order, deterministic
     pipeline = bool(config.get("ROLE") or config.get("EXECUTOR") or forced)
     if deterministic:
         return False, [("script", "script", None)]
+    registry = executors.load()
+    critical = config.get("CRITICAL") == "yes"
     if not pipeline:
-        order = [target] if target != "auto" else agent_order(override_order or ",".join(AGENTS))
-        allowed_qwen = target == "qwen" or (
-            config.get("LOCAL_OK") == "yes" and config.get("CRITICAL") != "yes")
-        if target == "auto" and not override_order:
+        task_order = config.get("ORDER")
+        legacy = agent_order(override_order, registry) if override_order and target == "auto" else None
+        saved_order = executors.read_document(executors.registry_path()).get("order")
+        order = ([target] if target != "auto" else agent_order(task_order, registry) if task_order
+                 else executors.ordered(registry, legacy))
+        allowed_local = config.get("LOCAL_OK") == "yes" and not critical
+        if target == "auto" and not override_order and not saved_order:
             preferred = {"architecture": "claude", "development": "codex",
                          "testing": "codex", "routine": "qwen"}.get(category)
             if preferred in order:
                 order.remove(preferred)
                 order.insert(0, preferred)
-        return False, [(a, a, None) for a in order if agent_enabled(a) and (a != "qwen" or allowed_qwen)]
-    registry = executors.load()
+        choices = []
+        for ident in order:
+            entry = registry[ident]
+            if not executors.enabled(ident, entry) or entry.get("kind") == "images":
+                continue
+            if entry["local"] and ident != target and not allowed_local:
+                continue
+            if entry["paid"] and executors.runnable(ident, entry, None, critical):
+                continue
+            choices.append((ident, entry["backend"], entry))
+        return False, choices
     if forced and forced not in registry:
         forced = None
     executor = config.get("EXECUTOR") or (target if target != "auto" else "auto")
@@ -363,7 +367,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     output = config.get("OUTPUT")
     verify = config.get("VERIFY", os.getenv("VERIFY_CMD", ""))
     deterministic = target == "script"
-    if not config.get("REPO") or not prompt or target not in (*AGENTS, "auto", "script"):
+    import executors
+    if not config.get("REPO") or not prompt or (target not in ("auto", "script") and target not in executors.load()):
         raise ValueError("invalid REPO, AGENT or prompt")
     if git(repo, "rev-parse", "--is-inside-work-tree") != "true":
         raise ValueError("REPO must be a Git worktree")
@@ -395,7 +400,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         return "waiting"
     category = config.get("CATEGORY")
     context_path = None
-    if agent_enabled("qwen") and (config.get("LOCAL_CONTEXT") == "yes" or
+    if executors.enabled("qwen", executors.load()["qwen"]) and (config.get("LOCAL_CONTEXT") == "yes" or
                                   config.get("PUBLIC_TOPIC") or config.get("DOCS")):
         heartbeat("preparing context", task=name, project=str(repo))
         try:
@@ -416,7 +421,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         script = (repo / config.get("SCRIPT", "")).resolve()
         if not script.is_relative_to(repo) or not script.is_file() or not os.access(script, os.X_OK):
             raise ValueError("SCRIPT must name a reviewed executable within REPO")
-    if (target == "auto" or pipeline) and local_config("AUTO_SWITCH", "on") == "off":
+    preferences = executors.preferences()
+    if (target == "auto" or pipeline) and not executors.auto_switch():
         allowed = allowed[:1]
     now = int(time.time())
     failures = STATE / f"{name}.failures"
@@ -428,10 +434,17 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         if backend == "command":
             override = os.getenv(f"{ident.upper().replace('-', '_')}_CMD")
             return shlex.split(override) if override else list(entry.get("argv") or [])
+        from agent_registry import codex_options
+        if backend == "api":
+            return ["codex", "exec", *codex_options(entry), "--sandbox", "workspace-write", "-m", entry["model"]]
         options = dict(config)
-        if entry and entry.get("model"):
-            options[{"claude": "CLAUDE_MODEL", "codex": "CODEX_MODEL", "qwen": "QWEN_MODEL"}[backend]] = entry["model"]
-        return command(backend, full, options)
+        model_field = f"{backend.upper()}_MODEL"
+        if entry.get("model"):
+            options.setdefault(model_field, entry["model"])
+        argv = command(backend, full, options)
+        if backend == "qwen" and not os.getenv("QWEN_CMD"):
+            argv += codex_options(entry)
+        return argv
 
     switch_reason = None
     for candidate, backend, entry in allowed:
@@ -454,7 +467,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
             if pipeline and candidate == sticky:
                 switch_reason = f"automatic: {candidate} is not configured"
             continue
-        options = {"QWEN_MODEL": entry["model"]} if entry and entry.get("model") else None
+        options = {"QWEN_MODEL": config.get("QWEN_MODEL") or (entry or {}).get("model")}
         if backend == "qwen" and not os.getenv("QWEN_CMD") and not os.getenv(f"{candidate.upper()}_CMD"):
             if not shutil.which("codex"):
                 continue
@@ -474,15 +487,11 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         key_env = (entry or {}).get("api_key_env")
         api_credential = None
         if key_env:
-            from accounts import credential
-            try:
-                key = credential(key_env)
-            except (OSError, ValueError):
-                key = None
+            key = executors.key_for(entry)
             if not key or any(key in argument for argument in argv):
                 continue
             api_credential = (key_env, key)
-        eligible.append((candidate, backend, argv, api_credential))
+        eligible.append((candidate, backend, entry, argv, api_credential))
         break
 
     attempts = STATE / f"{name}.attempts"
@@ -496,7 +505,11 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
                         else "no enabled executor for this role"))
         return "waiting"
 
-    if not eligible and not (previous and verify):
+    maximum = preferences.get("max_attempts")
+    spent = previous - number(STATE / f"{name}.attempt-baseline")
+    exhausted = (maximum is not None and spent >= maximum) or number(failures) >= (
+        maximum if maximum is not None else MAX_FAILURES)
+    if not eligible and not (maximum is not None and exhausted) and not (previous and verify):
         return unavailable()
     branch = config.get("BRANCH")
     if branch and git(repo, "branch", "--show-current") != branch:
@@ -526,9 +539,9 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
 
     fds = tuple(fd for fd in (lock_fd, project_fd, task_fd) if fd is not None)
 
-    def run_attempt(command, attempt_log, limit=None, api_credential=None):
+    def run_attempt(command, attempt_log, limit=None, api_credential=None, entry=None):
         try:
-            return run(command, repo, attempt_log, *fds, timeout=limit, api_credential=api_credential)
+            return run(command, repo, attempt_log, *fds, timeout=limit, api_credential=api_credential, entry=entry)
         except KeyboardInterrupt:
             record(f"STOP: interrupted; task kept pending; {attempt_log}")
             raise
@@ -541,12 +554,12 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
             atomic(receipt, hashlib.sha256(task_text.encode()).hexdigest())
             mark(name, status="done", next_step="—")
             return "done"
-    if number(failures) >= MAX_FAILURES:
+    if exhausted:
         mark(name, status="failed", next_step=f"az-agents runner retry {name}")
         return "failed"
     if not eligible:
         return unavailable()
-    agent, backend, agent_argv, api_credential = eligible[0]
+    agent, backend, entry, agent_argv, api_credential = eligible[0]
     if pipeline and sticky != agent:
         if sticky and switch_reason:
             try:
@@ -558,8 +571,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     attempt = previous + 1
     from skill_kit import render
     skill_names = config["SKILL_NAMES"].split(",") if config.get("SKILL_NAMES") else None
-    skill_context = "" if deterministic or (backend == "command" and skill_names is None) else render(
-        "codex" if backend == "command" else backend, repo, category or "", names=skill_names,
+    skill_context = "" if deterministic or (backend in ("api", "command") and skill_names is None) else render(
+        "codex" if backend in ("api", "command") else backend, repo, category or "", names=skill_names,
         automatic=config.get("SKILLS") == "auto")
     atomic(attempts, attempt)
     logfile = LOGS / f"{name}.{agent}.{attempt}.log"
@@ -605,15 +618,20 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     invocation = agent_argv if deterministic else agent_argv + [full_prompt]
     if output and output.is_relative_to(az):
         output.parent.mkdir(parents=True, exist_ok=True)
+    if api_credential and api_credential[1] in full_prompt:
+        raise ValueError("The task contains the selected API key. Remove it before running the task.")
     started = time.monotonic()
-    rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None, api_credential)
+    rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None,
+                           api_credential, entry)
     now = int(time.time())
     if rc == 124 and tail and tail[-1] == "AZ_RUNNER_TIMEOUT":
         kind, retry, reset = "timeout", now + POLL, None
     elif deterministic:
         kind, retry, reset = ("execution", now + POLL, None) if rc else ("ok", 0, None)
     else:
-        kind, retry, reset = classify(tail, rc, now, include_reset=True)
+        kind, retry, reset = classify(tail, rc, now, include_reset=True,
+                                      markers=entry.get("limit_markers", ()),
+                                      cooldown=preferences.get("cooldown_seconds"))
     if kind == "ok":
         if output and (not output.is_file() or not output.stat().st_size):
             kind = "verification"
@@ -630,7 +648,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
                 log_event("cost", task=name, agent=agent, currency=receipt_line[1], amount=receipt_line[2])
                 break
     if kind == "ok" and not deterministic:
-        for key in {agent, backend}:
+        for key in {agent, backend} if backend in AGENTS else {agent}:
             if read(STATE / f"{key}.reason") == "quota":
                 log_event("available", agent=key)
             atomic(STATE / f"{key}.available", int(time.time()))
@@ -645,6 +663,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     executor_failures = STATE / f"{name}.{agent}.failures"
     if not deterministic and kind in ("quota", "auth", "network"):
         observe(backend if backend in AGENTS else agent, kind, retry, reset)
+        if kind == "quota" and retry <= now + 1:
+            atomic(STATE / f"{name}.{agent}.retry", now + max(2, POLL))
     else:
         atomic(failures, number(failures) + 1)
         atomic(executor_failures, number(executor_failures) + 1)
@@ -704,24 +724,32 @@ def snapshot():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             running = True
+    from agent_registry import readiness
+    import executors
+    registry = executors.load()
     now = time.time()
     agents = []
-    for agent in AGENTS:
+    for agent in executors.ordered(registry):
+        entry = registry[agent]
+        if entry.get("kind") == "images":
+            continue
+        active = readiness(agent, entry)
         until = number(STATE / f"{agent}.blocked")
-        if not agent_enabled(agent):
-            state = "off"
+        if active != "ready":
+            state = active
         elif until > now:
             state = read(STATE / f"{agent}.reason") or "quota"
         elif current.get("status") == "running" and current.get("agent") == agent and running:
             state = "running"
         elif number(STATE / f"{agent}.available"):
             state = "ok"
-        elif agent == "qwen":
-            state = "ok" if qwen_ready() else "unavailable"
+        elif entry["backend"] == "qwen":
+            state = "ok" if qwen_ready({"QWEN_MODEL": entry.get("model")}) else "unavailable"
         else:
             state = "unknown"
         agents.append({
-            "id": agent, "enabled": agent_enabled(agent), "state": state,
+            "id": agent, "enabled": active == "ready", "state": state,
+            "name": entry.get("title", agent), "paid": entry["paid"],
             "retry_at": iso(until) if until > now else None,
             "reset_at": iso(number(STATE / f"{agent}.recovery")) if until > now else None,
             "available_at": iso(number(STATE / f"{agent}.available")),
@@ -762,14 +790,20 @@ def status():
         print(f"{folder}:")
         for path in sorted((ROOT / folder).glob("*.md")):
             print(f"  {path.name}")
-    for agent in AGENTS:
+    from agent_registry import readiness
+    import executors
+    registry = executors.load()
+    for agent in executors.ordered(registry):
+        if registry[agent].get("kind") == "images":
+            continue
+        available_state = readiness(agent, registry[agent])
         until = number(STATE / f"{agent}.blocked")
         reason = read(STATE / f"{agent}.reason")
         available = number(STATE / f"{agent}.available")
         recovery = number(STATE / f"{agent}.recovery")
         observed = f"available at {datetime.fromtimestamp(available).astimezone().isoformat(timespec='seconds')}" if available else "unknown"
-        if not agent_enabled(agent):
-            observed = "disabled"
+        if available_state != "ready":
+            observed = "disabled" if available_state == "off" else available_state
         elif until > time.time():
             observed = f"{reason or 'quota'}; retry {datetime.fromtimestamp(until).astimezone().isoformat(timespec='seconds')}"
             if recovery:
@@ -789,6 +823,8 @@ def retry_task(name):
                          *(f"{name}.{agent}.{kind}" for agent in known_agents()
                            for kind in ("retry", "failures"))):
                 (STATE / item).unlink(missing_ok=True)
+            attempts = STATE / f"{name}.attempts"
+            atomic(STATE / f"{name}.attempt-baseline", last_attempt(name, attempts))
             src.rename(dst)
             mark(name, status="pending", next_step="retry requested")
     except (ValueError, handoff.TaskBusy) as error:
@@ -813,21 +849,34 @@ def main(argv=None):
     for folder in ("pending", "done", "failed", "state", "logs"):
         (ROOT / folder).mkdir(parents=True, exist_ok=True)
     if args.order:
-        for agent in agent_order(local_config("AGENT_ORDER", ",".join(AGENTS))):
-            if agent_enabled(agent):
+        import executors
+        registry = executors.load()
+        legacy = local_config("AGENT_ORDER", "")
+        try:
+            order = executors.ordered(registry, agent_order(legacy, registry) if legacy else None)
+        except ValueError as error:
+            print(error, file=sys.stderr)
+            return 2
+        for agent in order:
+            if executors.enabled(agent, registry[agent]):
                 print(agent)
         return 0
     if args.qwen_ready:
-        return 0 if qwen_ready() else 1
+        import executors
+        return 0 if qwen_ready({"QWEN_MODEL": executors.load()["qwen"].get("model")}) else 1
     if args.observe:
         agent, filename, rc = args.observe
-        if agent not in AGENTS or not Path(filename).is_file():
+        import executors
+        entry = executors.load().get(agent)
+        if entry is None or not Path(filename).is_file():
             return 1
         with Path(filename).open("rb") as stream:
             stream.seek(max(0, Path(filename).stat().st_size - 65536))
             lines = stream.read().decode(errors="replace").splitlines()
-        kind, retry, reset = classify(lines, int(rc), int(time.time()), include_reset=True)
-        if kind not in ("quota", "auth", "network") or agent == "qwen":
+        kind, retry, reset = classify(lines, int(rc), int(time.time()), include_reset=True,
+                                      markers=entry.get("limit_markers", ()),
+                                      cooldown=executors.preferences().get("cooldown_seconds"))
+        if kind not in ("quota", "auth", "network") or (agent == "qwen" and kind != "quota"):
             return 1
         observe(agent, kind, retry, reset)
         return 0

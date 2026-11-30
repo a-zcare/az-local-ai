@@ -169,7 +169,7 @@ def status():
         storage_error = False
     except (OSError, ValueError):
         keys, storage_error = {}, True
-    providers = [{"id": ident, "enabled": executors.enabled(ident, entry),
+    providers = [{"id": ident, "enabled": entry["enabled"],
                   **metadata(keys.get(entry["api_key_env"]))}
                  for ident, entry in executors.load().items() if entry.get("api_key_env")]
     return {"accounts": [*accounts, ollama.result()], "providers": providers, "storage_error": storage_error}

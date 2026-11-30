@@ -54,6 +54,14 @@ Open **Accounts** to check CLI sign-in, GitHub token scopes, local Ollama models
 configuration. Sign-in and sign-out open a terminal in the same WSL distribution or Linux
 session. [Credential storage and provider setup](launcher/web/README.md#accounts)
 
+## Agents in the web launcher
+
+Open **Agents** to enable executors, choose models and set fallback order, cooldown
+and attempt limits. The registry is shared by Runner and `az-agents auto`.
+DeepSeek is paid and starts disabled. Set a spending limit with the provider,
+add its key in **Accounts**, then choose a model and enable it in **Agents**.
+Critical tasks require explicit permission to use paid agents. [Agent registry and local safe mode](launcher/web/README.md#agents)
+
 ## Runner in the web launcher
 
 Open **Task queues** to see the available runners, control one queue, follow its log and
