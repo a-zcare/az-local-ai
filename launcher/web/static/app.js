@@ -472,7 +472,7 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, profiles: profilesView, updates: updatesView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, profiles: () => [profilesView()], updates: updatesView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id]();
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
