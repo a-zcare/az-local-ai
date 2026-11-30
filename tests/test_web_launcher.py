@@ -578,7 +578,7 @@ class WebUpdateTests(unittest.TestCase):
         self.queue = Path(self.env["RUNNER_HOME"])
         self.queue.mkdir()
         (self.queue / "sentinel").write_text("untouched")
-        self.previous = self.installation.root / "runtime.previous"
+        self.previous = self.installation.root / "runtime.previous_build"
         for directory in ("agents", "launcher/web"):
             shutil.copytree(ROOT / directory, self.previous / directory, ignore=shutil.ignore_patterns("__pycache__"))
         (self.previous / updates.VERSION_FILE).unlink()

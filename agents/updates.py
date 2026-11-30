@@ -23,7 +23,7 @@ LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 MARKER = ".az-center-web-runtime"
 VERSION_FILE = "launcher/web/version.json"
 VERSION = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-([0-9]{1,8}))?")
-RUNTIME_ID = re.compile(r"runtime\.[A-Za-z0-9]+")
+RUNTIME_ID = re.compile(r"runtime\.[A-Za-z0-9_]+")
 RELEASE_HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
                  "objects.githubusercontent.com"}
 MAX_ARCHIVE = 32 * 1024 * 1024
