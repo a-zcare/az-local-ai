@@ -169,6 +169,7 @@ def start_linux_tray(window, base, state):
 
     def show():
         window.show()
+        window.restore()
 
     def quit_app():
         state["quitting"] = True
