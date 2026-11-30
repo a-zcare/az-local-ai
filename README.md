@@ -31,7 +31,8 @@ user from a verified checkout. The installer uses apt or dnf with sudo as needed
 creates a Python venv with pywebview and the system WebKitGTK libraries. Open
 **AZ AI Center** from the applications menu. The tray uses Ayatana AppIndicator and
 needs a desktop panel with StatusNotifierItem support, such as KDE Plasma or GNOME
-with an AppIndicator extension. Closing the window exits it when the tray is unavailable.
+with an AppIndicator extension. Closing the window exits it when the tray is unavailable. Enter the local GGUF path
+in Models. For separate tabs, open the launcher in your browser from the tray.
 
 Open **Setup** for agent and service prerequisites. Sign-in startup is off by default.
 To enable it, use **Agents → Start AZ AI Center at Linux sign-in** or

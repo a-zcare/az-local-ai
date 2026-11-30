@@ -199,9 +199,11 @@ def start_linux_tray(window, base, state):
 def run_window(base, view, smoke):
     import webview
     url = section_url(base, view) if view else base
-    api = Api(base)
+    # pywebview 6.2.1 uses new Function for exposed methods, which WebKit blocks under CSP.
+    api = Api(base) if WINDOWS else None
     window = webview.create_window(TITLE, url, js_api=api, width=1280, height=800, min_size=(480, 420))
-    api._window = window
+    if api is not None:
+        api._window = window
     state = {"quitting": False, "tray": None, "tray_connected": False}
 
     def tray_visible():
@@ -257,7 +259,8 @@ def run_window(base, view, smoke):
                     "url_has_token": "token=" in (window.get_current_url() or ""),
                     "gui": window.gui.renderer,
                 }
-                view_ready = {"models": result["models"] and result["model_picker"], "setup": result["setup"],
+                view_ready = {"models": result["models"] and (result["model_picker"] or not WINDOWS),
+                              "setup": result["setup"],
                               "updates": result["updates"], "doctor": result["doctor"], "backups": result["backups"],
                               "profiles": result["profiles"], "schedule": result["schedule"]}
                 if result["ok"] and result["agents"] and view_ready.get(view, True):
