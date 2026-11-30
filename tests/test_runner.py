@@ -1,6 +1,8 @@
 import importlib.util
+import json
 from datetime import datetime
 import os
+import secrets
 import shlex
 from pathlib import Path
 import subprocess
@@ -210,6 +212,41 @@ class QueueTests(unittest.TestCase):
         self.enqueue("AGENT=script\nSCRIPT=smoke.sh\nVERIFY=grep -qx ready result\n")
         self.assertEqual(self.cli("--once").returncode, 0)
         self.assertTrue((self.queue / "done/example.md").is_file())
+
+    def test_configured_api_key_is_scoped_to_adapter_and_absent_from_runner_logs(self):
+        root = self.queue.parent
+        home = root / "home"
+        self.env.update(HOME=str(home), XDG_CONFIG_HOME=str(root / "config"))
+        registry = Path(self.env["XDG_CONFIG_HOME"]) / "az-agents/executors.json"
+        registry.parent.mkdir(parents=True)
+        adapter = self.repo / "adapter.sh"
+        adapter.write_text(
+            '#!/bin/sh\n'
+            'test -n "$FIXTURE_API_KEY" || exit 2\n'
+            'case "$*" in *"$FIXTURE_API_KEY"*) exit 3 ;; esac\n'
+            'printf "%s\\n" "$FIXTURE_API_KEY" >&2\n'
+            'echo ready > result\n')
+        adapter.chmod(0o700)
+        registry.write_text(json.dumps({"executors": {"fixture": {
+            "backend": "command", "roles": ["tests"], "enabled": True,
+            "argv": [str(adapter)], "api_key_env": "FIXTURE_API_KEY",
+        }}}))
+        self.enqueue("ROLE=tests\nEXECUTOR=fixture\nEXECUTOR_LIST_ONLY=yes\n"
+                     'VERIFY=test -z "$FIXTURE_API_KEY" && grep -qx ready result\n')
+        self.assertEqual(self.cli("--once").returncode, 3)
+        key = secrets.token_urlsafe(32)
+        saved = subprocess.run([sys.executable, RUNNER.with_name("accounts.py"), "save-key"], env=self.env,
+                               input=json.dumps({"provider": "fixture", "key": key}),
+                               capture_output=True, text=True, timeout=5)
+        self.assertEqual(saved.returncode, 0)
+        result = self.cli("--once")
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(key not in result.stdout and key not in result.stderr)
+        self.assertTrue((self.queue / "done/example.md").is_file())
+        attempt = self.queue / "logs/example.fixture.1.log"
+        self.assertIn("[REDACTED]", attempt.read_text())
+        for log_path in (self.queue / "logs").iterdir():
+            self.assertTrue(key.encode() not in log_path.read_bytes(), log_path.name)
 
     def test_pause_and_verification_gate(self):
         self.enqueue("AGENT=claude\nVERIFY=false\n")

@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import stat
 import subprocess
@@ -97,7 +98,24 @@ class WebLauncherApi(unittest.TestCase):
         systemctl = bins / "systemctl"
         systemctl.write_text("#!/usr/bin/env bash\nexit 1\n")
         systemctl.chmod(0o700)
-        for key in ("AZ_UI_AGENTS", "TMUX", "TMUX_PANE"):
+        for name, command in {
+            "claude": r"""case "$*" in
+  "auth status") printf '%s\n' '{"loggedIn":true,"email":"fixture@example.invalid"}' ;;
+  "auth login") touch terminal-login ;;
+  "auth logout") touch terminal-logout ;;
+  *) exit 2 ;;
+esac""",
+            "codex": """printf '%s\n' 'Not logged in' >&2; exit 1""",
+            "gh": """printf '%s\n' '✓ Logged in to github.com account fixture' "- Active account: true" "- Token scopes: 'repo', 'read:org'" >&2""",
+        }.items():
+            cli = bins / name
+            cli.write_text("#!/bin/sh\n" + command + "\n")
+            cli.chmod(0o700)
+        cls.env["PATH"] = str(bins) + os.pathsep + cls.env["PATH"]
+        terminal = bins / "x-terminal-emulator"
+        terminal.write_text('#!/bin/sh\ntest "$1" = "-e" || exit 2\nshift\nexec "$@"\n')
+        terminal.chmod(0o700)
+        for key in ("AZ_UI_AGENTS", "TMUX", "TMUX_PANE", "WSL_DISTRO_NAME"):
             cls.env.pop(key, None)
         cls.proc = subprocess.Popen([sys.executable, SERVER, "serve", "--port", "0"], env=cls.env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -233,6 +251,62 @@ class WebLauncherApi(unittest.TestCase):
         self.assertEqual(self.call(library, "PUT", invalid, header)[0], 400)
         self.assertEqual(stat.S_IMODE((path.parent / "roles.json").stat().st_mode), 0o600)
 
+    def test_accounts_status_and_private_key_lifecycle(self):
+        path = "/api/accounts/"
+        headers = {"X-AZ-UI": "1"}
+        code, _, body = self.call(path + "status", auth=None)
+        self.assertEqual(code, 401)
+        code, _, body = self.call(path + "status")
+        self.assertEqual(code, 200)
+        self.assertNotIn(b"fixture@example.invalid", body)
+        rows = {row["id"]: row for row in json.loads(body)["accounts"]}
+        self.assertEqual(rows["claude"]["state"], "signed-in")
+        self.assertEqual(rows["codex"]["state"], "signed-out")
+        self.assertEqual(rows["github"]["scopes"], ["repo", "read:org"])
+        self.assertEqual(rows["ollama"]["state"], "ready")
+        self.assertIn("llm-fixture", rows["ollama"]["models"])
+
+        key = secrets.token_urlsafe(32)
+        payload = {"provider": "deepseek", "key": key}
+        stored = Path(self.env["HOME"]) / ".config/az-agents/secrets.env"
+        self.assertEqual(self.call(path + "save-key", "POST", payload)[0], 401)
+        self.assertEqual(self.call(path + "save-key", "POST", payload,
+                                   {**headers, "Origin": "https://foreign.invalid"})[0], 401)
+        self.assertFalse(stored.exists())
+        self.assertEqual(self.call(path + "auth", "POST", {"provider": "bash", "operation": "login"}, headers)[0], 400)
+        for operation in ("login", "logout"):
+            request = {"provider": "claude", "operation": operation}
+            self.assertEqual(self.call(path + "auth", "POST", request, headers)[0], 200)
+            marker = stored.parents[2] / f"terminal-{operation}"
+            for _ in range(60):
+                if marker.exists():
+                    break
+                time.sleep(0.05)
+            self.assertTrue(marker.exists())
+        self.assertEqual(self.call(path + "save-key", "POST", {**payload, "key": key + "\n"}, headers)[0], 400)
+        code, _, body = self.call(path + "save-key", "POST", payload, headers)
+        self.assertEqual(code, 200)
+        self.assertTrue(key.encode() not in body and key in stored.read_text())
+        self.assertEqual(stat.S_IMODE(stored.stat().st_mode), 0o600)
+        status = self.call(path + "status")[2]
+        self.assertTrue(key.encode() not in status)
+        provider, = json.loads(status)["providers"]
+        self.assertFalse(provider["enabled"])
+        self.assertEqual(provider["mask"], "••••••••")
+        self.assertRegex(provider["modified"], r"^\d{4}-\d{2}-\d{2}T")
+
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"accounts": False}}, headers)[0], 200)
+        try:
+            self.assertEqual(self.call(path + "status")[0], 403)
+            self.assertEqual(self.call(path + "remove-key", "POST", {"provider": "deepseek"}, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"accounts": True}}, headers)
+        self.assertEqual(self.call(path + "remove-key", "POST", {"provider": "deepseek"}, headers)[0], 200)
+        self.assertTrue(key not in stored.read_text())
+        log_path = Path(self.env["XDG_STATE_HOME"]) / "az-agents/ui-server.log"
+        if log_path.exists():
+            self.assertTrue(key not in log_path.read_text())
+
     def test_body_size_limit(self):
         status, _, _ = self.call("/api/ui", "PUT", {"lang": "x" * 70000}, {"X-AZ-UI": "1"})
         self.assertEqual(status, 413)
@@ -331,6 +405,8 @@ class Translations(unittest.TestCase):
         used = set(re.findall(r'data-i18n="([\w.]+)"', (STATIC / "index.html").read_text()))
         script = (STATIC / "app.js").read_text() + (STATIC / "settings.js").read_text()
         used |= set(re.findall(r'\bt\("([\w.]+)"', script))
+        accounts = (STATIC / "accounts.js").read_text()
+        used |= {f"accounts.{key}" for key in re.findall(r'\baw\("([\w.]+)"', accounts + script)}
         runner = (STATIC / "runner.js").read_text()
         used |= {f"runnerWindow.{key}" for key in re.findall(r'\brw\("([\w.]+)"', runner)}
         sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))

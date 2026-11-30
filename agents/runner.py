@@ -161,12 +161,15 @@ def command(agent, full, config=None):
             "--local-provider", "ollama", "-m", model(config), "--sandbox", "workspace-write"]
 
 
-def run(argv, repo, logfile, *lock_fds, timeout=None):
+def run(argv, repo, logfile, *lock_fds, timeout=None, api_credential=None):
     tail = deque(maxlen=80)
     env = os.environ.copy()
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
                  "OPENAI_BASE_URL", "ANTHROPIC_BASE_URL", "DEEPSEEK_API_KEY", "CLAUDECODE"):
         env.pop(name, None)
+    if api_credential:
+        name, value = api_credential
+        env[name] = value
     try:
         with logfile.open("x", encoding="utf-8", buffering=1) as stream:
             with subprocess.Popen(argv, cwd=repo, env=env, stdin=subprocess.DEVNULL,
@@ -187,6 +190,8 @@ def run(argv, repo, logfile, *lock_fds, timeout=None):
                     timer.start()
                 try:
                     for line in proc.stdout:
+                        if api_credential:
+                            line = line.replace(value, "[REDACTED]")
                         stream.write(line)
                         print(line, end="", flush=True)
                         tail.append(line)
@@ -466,7 +471,18 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
             if pipeline and candidate == sticky:
                 switch_reason = f"automatic: {candidate} CLI unavailable"
             continue
-        eligible.append((candidate, backend, argv))
+        key_env = (entry or {}).get("api_key_env")
+        api_credential = None
+        if key_env:
+            from accounts import credential
+            try:
+                key = credential(key_env)
+            except (OSError, ValueError):
+                key = None
+            if not key or any(key in argument for argument in argv):
+                continue
+            api_credential = (key_env, key)
+        eligible.append((candidate, backend, argv, api_credential))
         break
 
     attempts = STATE / f"{name}.attempts"
@@ -510,9 +526,9 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
 
     fds = tuple(fd for fd in (lock_fd, project_fd, task_fd) if fd is not None)
 
-    def run_attempt(command, attempt_log, limit=None):
+    def run_attempt(command, attempt_log, limit=None, api_credential=None):
         try:
-            return run(command, repo, attempt_log, *fds, timeout=limit)
+            return run(command, repo, attempt_log, *fds, timeout=limit, api_credential=api_credential)
         except KeyboardInterrupt:
             record(f"STOP: interrupted; task kept pending; {attempt_log}")
             raise
@@ -530,7 +546,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         return "failed"
     if not eligible:
         return unavailable()
-    agent, backend, agent_argv = eligible[0]
+    agent, backend, agent_argv, api_credential = eligible[0]
     if pipeline and sticky != agent:
         if sticky and switch_reason:
             try:
@@ -590,7 +606,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     if output and output.is_relative_to(az):
         output.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None)
+    rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None, api_credential)
     now = int(time.time())
     if rc == 124 and tail and tail[-1] == "AZ_RUNNER_TIMEOUT":
         kind, retry, reset = "timeout", now + POLL, None

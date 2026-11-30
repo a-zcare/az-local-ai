@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Added Accounts for CLI sign-in, GitHub scopes, local Ollama models, and masked
+  API key management. Configured runner adapters receive their key via the environment.
+
 - Expanded Task queues with per-runner controls, live logs, observed timing and quota events,
   reported API costs, task file previews, reusable templates, plan confirmation and scenario editing.
 

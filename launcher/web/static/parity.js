@@ -312,15 +312,6 @@ function skillsView() {
     ...skillCards.map(([title, entries]) => card(title, skillForm(entries)))), reportBox()];
 }
 
-function accountsView() {
-  return [
-    card("accounts", el("p", { text: p("authExplain") }), el("ul", { id: "parity-account-status" }),
-      actions(...["limits", "probe"].map((action) => actionButton(action, (event) =>
-        perform("accounts", action, {}, event.currentTarget))))),
-    reportBox(),
-  ];
-}
-
 function updateParityStatus() {
   const services = $("parity-service-status");
   if (!state.status || state.status.error) {
@@ -331,12 +322,10 @@ function updateParityStatus() {
     el("tr", {}, el("td", { text: service.name }),
       el("td", { text: t(serviceLabel(service)), class: service.state === "ready" ? "state-ok" : service.up ? "state-warn" : "muted" }),
       el("td", { text: service.port }))) : [servicePlaceholder("layout.noServices")]));
-  const account = $("parity-account-status");
-  if (account) account.replaceChildren(...state.status.agents.map((agent) => agentChip(agent)));
   const local = $("parity-local-toggle");
   if (local) local.textContent = p("localState", { state: p(state.status.local_ai === "on" ? "on" : "off") });
 
 
 }
 
-const parityViews = { agents: agentsView, services: servicesView, skills: skillsView, accounts: accountsView };
+const parityViews = { agents: agentsView, services: servicesView, skills: skillsView };

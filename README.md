@@ -48,6 +48,12 @@ The legacy **Install-LocalAI.cmd** is for the 0.1.0-alpha stack with its own WSL
 
 **Preview: AZ AI Center (new).** A web launcher for Windows and Linux is available in [launcher/web](launcher/web/README.md). It installs next to the classic window with `launcher/web/install.sh` and does not change it.
 
+## Accounts in the web launcher
+
+Open **Accounts** to check CLI sign-in, GitHub token scopes, local Ollama models and API key
+configuration. Sign-in and sign-out open a terminal in the same WSL distribution or Linux
+session. [Credential storage and provider setup](launcher/web/README.md#accounts)
+
 ## Runner in the web launcher
 
 Open **Task queues** to see the available runners, control one queue, follow its log and
