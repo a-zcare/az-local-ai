@@ -846,7 +846,8 @@ class SideBySideInstall(unittest.TestCase):
             (home / ".local/bin").mkdir(parents=True)
             (home / ".local/bin/az-agents").write_text("classic\n")
             env = {key: value for key, value in os.environ.items()
-                   if key not in ("WSL_DISTRO_NAME", "WSL_INTEROP", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME")}
+                   if key not in ("WSL_DISTRO_NAME", "WSL_INTEROP", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
+                                  "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS")}
             env["HOME"] = temp
             script = ROOT / "launcher/web/install.sh"
             run = lambda *args: subprocess.run(["bash", script, *args], env=env, capture_output=True,

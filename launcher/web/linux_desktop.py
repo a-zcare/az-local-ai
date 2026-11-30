@@ -48,7 +48,7 @@ def install(browser_only):
         "Comment=Local AI launcher", "Comment[ru]=Локальный лаунчер ИИ",
         "Exec=" + " ".join(quote(arg, desktop=True) for arg in command),
         "Icon=" + str(icon).replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t"),
-        "Terminal=false", "Categories=Development;Utility;", "",
+        "Terminal=false", "Categories=Development;", "",
     )))
     environment = (("XDG_DATA_HOME", DATA_HOME), ("XDG_CONFIG_HOME", CONFIG_HOME), ("XDG_STATE_HOME", STATE_HOME))
     write(SERVICE, "\n".join((
@@ -57,7 +57,8 @@ def install(browser_only):
         "ExecStart=:" + " ".join(quote(arg) for arg in command),
         "[Install]", "WantedBy=graphical-session.target", "",
     )))
-    systemctl("daemon-reload")
+    if (SERVICE.parent / "graphical-session.target.wants" / UNIT).is_symlink():
+        systemctl("daemon-reload")
 
 
 def systemctl(*args):
@@ -74,6 +75,9 @@ def startup(action):
     if not SERVICE.is_file():
         return "startupUnavailable"
     if action != "status":
+        manager = systemctl("show", "--property=Version", "--value")
+        if manager is None or manager.returncode:
+            return "startupUnavailable"
         command = {"on": "enable", "off": "disable"}[action]
         result = systemctl(command, UNIT)
         if result is None or result.returncode:
@@ -93,7 +97,9 @@ def remove():
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "install":
+    if sys.argv[1:] == ["remove"]:
+        remove()
+    elif len(sys.argv) == 3 and sys.argv[1] == "install" and sys.argv[2] in {"0", "1"}:
         install(sys.argv[2] == "1")
     else:
-        remove()
+        raise SystemExit("Expected install 0|1 or remove.")
