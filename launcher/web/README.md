@@ -2,8 +2,8 @@
 
 Preview of the single launcher for Windows and Linux. It is installed **next to** the classic
 AZ AI Center window, which keeps working unchanged until the owner decides to switch.
-This folder is step 18a1 (core); steps 18a2–18a4 add feature parity, Chat/Images and
-Settings/Stop all.
+This preview includes the classic window controls from step 18a2. Embedded Chat and Images
+follow in 18a3. Roles, defaults and Stop all follow in 18a4.
 
 ## Architecture
 
@@ -11,13 +11,20 @@ Settings/Stop all.
 | --- | --- |
 | `server.py` | Python standard library HTTP server. Listens on `127.0.0.1` only (not configurable), default port 8770 (next free up to 8789). |
 | `static/` | Plain HTML, CSS and JavaScript. No CDN, no Node build, no external requests. Strings in `static/i18n/en.json` and `ru.json`. |
-| `app.py` | Window (pywebview: WebView2 on Windows, WebKitGTK on Linux) and tray icon (pystray). Closing the window hides it to the tray; **Quit** in the tray closes it. Without pywebview it opens an Edge app window (Windows) or the browser. |
+| `app.py` | Window (pywebview: WebView2 on Windows, WebKitGTK on Linux) and tray icon (pystray). Minimizing or closing the window hides it to the tray; **Quit** in the tray closes it. Without pywebview it opens an Edge app window (Windows) or the browser. |
 | `install.sh` | Installs the runtime and the shortcut/`.desktop` entry, or removes them (`--uninstall`). |
 | `install-windows.ps1` | Windows part, called by `install.sh` from WSL. |
 
-All data and actions go through `az-agents` (`status --json`, `runner pause|resume`), so the
-server keeps no runner logic of its own. The runtime carries its own copy of `agents/`; the
-classic `~/.local/bin/az-agents` is not replaced.
+Service, agent, runner and Agent Kit operations use the existing `az-agents`, stack controller
+and runner commands. The runtime carries its own copy of `agents/`. Configuration and runner
+state are shared across the launchers. The web window stores its project folder in
+`~/.config/az-agents/web-project`; full rights are enabled for the current view only.
+
+Services opens each application after its HTTP readiness check succeeds. It uses the alternate
+loopback hostname for the application so the browser does not forward the launcher cookie.
+Agents and Runner open interactive commands in a native WSL or Linux terminal. You can type a
+project path or use the desktop folder picker. On Linux the picker uses Zenity or KDialog when
+installed. On Windows, the sign-in option manages the new launcher's own Startup shortcut.
 
 **Windows.** The server runs in WSL. `app.py` runs with Windows Python from
 `%LOCALAPPDATA%\AZ AI Center New\venv`, starts the server through
@@ -62,6 +69,6 @@ it. The classic `%LOCALAPPDATA%\AZ AI Center`, `AZ AI Center.exe`, `launcher.ps1
 ## Tests
 
 ```bash
-python3 -m unittest tests.test_web_launcher          # API, token, 127.0.0.1, install/uninstall
+python3 -m unittest discover -s tests -p 'test_web_launcher.py'          # API, token, 127.0.0.1, install/uninstall
 python3 tests/web_smoke.py --out /tmp/az-web-smoke   # Playwright + Chromium (separate venv)
 ```

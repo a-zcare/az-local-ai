@@ -36,13 +36,16 @@ PORT_SPAN = 20
 WEB = Path(__file__).resolve().parent
 STATIC = WEB / "static"
 CENTER_ROOT = WEB.parent.parent
+sys.path.insert(0, str(CENTER_ROOT / "agents"))
+import parity
+
 HOME = Path.home()
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
 TOKEN_FILE = CONFIG / "ui-token"
 SERVER_FILE = CONFIG / "ui-server.json"
 UI_FILE = CONFIG / "ui.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-18a1"
+VERSION = "0.1.0-18a2"
 LANGS = ("en", "ru")
 THEMES = ("dark", "light", "system")
 SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings")
@@ -107,15 +110,25 @@ def validate_ui(patch, partial=False):
     return clean
 
 
-def az_agents(*args, timeout=30):
+def agent_cli(*args):
     command = os.getenv("AZ_UI_AGENTS") or str(CENTER_ROOT / "agents/az-agents.sh")
-    env = dict(os.environ, AZ_CENTER_ROOT=str(CENTER_ROOT))
-    try:
-        proc = subprocess.run(["bash", command, *args], env=env, capture_output=True, text=True,
-                              timeout=timeout, stdin=subprocess.DEVNULL)
-        return proc.returncode, proc.stdout, proc.stderr
-    except subprocess.TimeoutExpired:
-        return 124, "", "timeout"
+    return ["env", f"AZ_CENTER_ROOT={CENTER_ROOT}", "bash", command, *args]
+
+
+def az_agents(*args, timeout=30, env=None):
+    with subprocess.Popen(agent_cli(*args), env=os.environ | (env or {}), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+                          text=True, errors="replace") as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+            return proc.returncode, out, err
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.communicate()
+            return 124, "", "Command timed out."
 
 
 class StatusCache:
@@ -219,6 +232,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTPStatus.OK, self.server.status.get())
         if url.path == "/api/ui":
             return self.send(HTTPStatus.OK, load_ui())
+        if url.path == "/api/parity":
+            return self.send(HTTPStatus.OK, parity.preferences(CONFIG))
         if url.path.startswith("/api/"):
             return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
         return self.static(url.path)
@@ -261,6 +276,27 @@ class Handler(BaseHTTPRequestHandler):
             self.server.status.stamp = 0.0
             return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
                              {"ok": rc == 0, "output": (out + err).strip()[-2000:]})
+        if path.startswith("/api/parity/") and self.command == "POST":
+            group = path.removeprefix("/api/parity/")
+            lock = self.server.action_locks.get(group)
+            if lock is None:
+                return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            if not lock.acquire(blocking=False):
+                return self.send(HTTPStatus.CONFLICT, {"error": "An action in this section is already running."})
+            try:
+                code, body = parity.dispatch(group, data, az_agents, agent_cli, CONFIG, write_private, LOG_FILE)
+            except ValueError as error:
+                code, body = HTTPStatus.BAD_REQUEST, {"error": str(error)}
+            except subprocess.CalledProcessError as error:
+                code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error.stderr or "Desktop action failed.")[-2000:]}
+            except subprocess.TimeoutExpired:
+                code, body = HTTPStatus.GATEWAY_TIMEOUT, {"error": "Action timed out."}
+            except (OSError, RuntimeError) as error:
+                code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
+            finally:
+                self.server.status.stamp = 0.0
+                lock.release()
+            return self.send(code, body)
         if path in ("/api/stop-all", "/api/resume-all") and self.command == "POST":
             return self.send(HTTPStatus.NOT_IMPLEMENTED, {"error": "not implemented yet", "step": "18a4"})
         return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -291,6 +327,8 @@ class Server(ThreadingHTTPServer):
         super().__init__((HOST, port), Handler)
         self.token = token
         self.status = StatusCache()
+        self.action_locks = {group: threading.Lock() for group in
+                             ("stack", "agent", "runner", "skills", "accounts", "desktop")}
 
 
 def bind(port=None):

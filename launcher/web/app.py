@@ -128,7 +128,12 @@ def run_window(base, view, smoke):
             return False
         return True
 
+    def on_minimized():
+        if state["tray"] and state["tray"].visible:
+            window.hide()
+
     window.events.closing += on_closing
+    window.events.minimized += on_minimized
 
     def started():
         state["tray"] = start_tray(window, base, state)

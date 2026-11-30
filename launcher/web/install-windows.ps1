@@ -28,7 +28,8 @@ function Test-Ours([string]$link) {
 }
 
 if ($Uninstall) {
-    foreach ($link in $links) {
+    $startup = Join-Path ([Environment]::GetFolderPath('Startup')) "$name.lnk"
+    foreach ($link in @($links) + @($startup)) {
         if ((Test-Path -LiteralPath $link) -and (Test-Ours $link)) { Remove-Item -LiteralPath $link -Force }
     }
     if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $AppRoot -Recurse -Force }

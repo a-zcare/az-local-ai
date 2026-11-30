@@ -186,8 +186,10 @@ function renderStatus() {
     return;
   }
   $("services-chips").replaceChildren(...data.services.map((service) =>
-    chip(service.up ? "ok" : "", service.name, `${service.name} :${service.port} — ${t(service.up ? "status.up" : "status.down")}`)));
-  $("agents-chips").replaceChildren(...data.agents.map(agentChip));
+    chip(service.state === "ready" ? "ok" : service.up ? "warn" : "", service.name,
+      `${service.name} :${service.port} — ${t(serviceLabel(service))}`)));
+  $("agents-chips").replaceChildren(...data.agents.map(agentChip),
+    chip(data.aider_open ? "ok" : "", `Aider: ${t(data.aider_open ? "parity.open" : "parity.idle")}`));
   $("runners-chips").replaceChildren(...(data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]));
   const profile = data.profile || {};
   $("profile-chips").replaceChildren(profile.enabled && profile.active
@@ -212,7 +214,8 @@ async function refreshStatus() {
     state.status = { error: error.message };
   }
   renderStatus();
-  if (state.section === "home") renderSection();
+  if ($("home-overview")) $("home-overview").replaceChildren(...overviewCards());
+  updateParityStatus();
 }
 
 async function togglePause() {
@@ -228,16 +231,15 @@ async function togglePause() {
 }
 
 // ----- sections -----
-function homeView() {
+function overviewCards() {
   const data = state.status;
-  const body = [el("p", { class: "lead", text: t("home.intro") })];
-  if (!data || data.error) return [...body, el("p", { class: "muted", text: t(data?.error ? "status.error" : "status.loading") })];
-  const up = data.services.filter((service) => service.up).length;
-  body.push(el("div", { class: "cards" },
+  if (!data || data.error) return [el("p", { class: "muted", text: t(data?.error ? "status.error" : "status.loading") })];
+  const up = data.services.filter((service) => service.state === "ready").length;
+  return [
     el("section", { class: "card", "data-card": "services" },
       el("h2", { text: t("home.services", { up, total: data.services.length }) }),
       el("ul", {}, data.services.map((service) => el("li", {},
-        el("span", { text: service.name }), el("span", { text: `:${service.port} · ${t(service.up ? "status.up" : "status.down")}` }))))),
+        el("span", { text: service.name }), el("span", { text: `:${service.port} · ${t(serviceLabel(service))}` }))))),
     el("section", { class: "card", "data-card": "agents" },
       el("h2", { text: t("home.agents") }),
       el("ul", {}, data.agents.map((agent) => el("li", {},
@@ -247,9 +249,12 @@ function homeView() {
       el("h2", { text: t("home.runners") }),
       el("ul", {}, data.runners.map((runner) => el("li", { class: "stack" },
         el("span", { text: `${runner.name}: ${t(`runner.${runner.status}`)}${runner.task ? ` · ${runner.task}` : ""}` }),
-        el("span", { text: t("runner.queue", runner.counts) })))))));
-  body.push(el("p", { class: "muted", text: t("home.classic") }));
-  return body;
+        el("span", { text: t("runner.queue", runner.counts) })))))];
+}
+
+function homeView() {
+  return [el("p", { class: "lead", text: t("home.intro") }),
+    el("div", { class: "cards", id: "home-overview" }, overviewCards()), homeActions()];
 }
 
 function settingsView() {
@@ -281,10 +286,12 @@ function renderSection() {
   const id = state.section;
   $("section-title").textContent = t(`nav.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const view = id === "home" ? homeView() : id === "settings" ? settingsView() : stubView(id);
+  const views = { home: homeView, settings: settingsView, ...parityViews };
+  const view = views[id] ? views[id]() : stubView(id);
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", text: t("solo.back") })));
   $("section-body").replaceChildren(...view);
   document.body.dataset.section = id;
+  updateParityStatus();
 }
 
 function renderAll() {
@@ -301,7 +308,7 @@ function onRoute() {
 async function start() {
   if (solo) document.body.classList.add("solo");
   document.querySelectorAll("[data-icon]").forEach((node) => node.replaceChildren(icon(node.dataset.icon)));
-  state.ui = await api("/api/ui");
+  [state.ui, state.parity] = await Promise.all([api("/api/ui"), api("/api/parity")]);
   applyTheme();
   await loadLanguage();
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);

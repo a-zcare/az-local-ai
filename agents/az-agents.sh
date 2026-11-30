@@ -60,6 +60,7 @@ agent_enabled() {
 cmd_setting() {
   local key="${1:-}" value="${2:-}" tmp
   case "$key:$value" in
+    LOCAL_AI:on|LOCAL_AI:off) ;;
     CLAUDE_ENABLED:on|CLAUDE_ENABLED:off|CODEX_ENABLED:on|CODEX_ENABLED:off|AUTO_SWITCH:on|AUTO_SWITCH:off) ;;
     AGENT_ORDER:*)
       AGENT_ORDER="$value" python3 "$RUNNER" --order >/dev/null || return ;;
@@ -200,9 +201,9 @@ cmd_limits() {
 
 cmd_local() {
   case "${1:-status}" in
-    on)  sed -i 's/^LOCAL_AI=.*/LOCAL_AI=on                 # on: Qwen участвует в авто-режиме; off: только Claude и Codex/' "$CONF"
+    on)  cmd_setting LOCAL_AI on || return
          echo "Локальный ИИ включён (Qwen участвует в авто-режиме)." ;;
-    off) sed -i 's/^LOCAL_AI=.*/LOCAL_AI=off                # on: Qwen участвует в авто-режиме; off: только Claude и Codex/' "$CONF"
+    off) cmd_setting LOCAL_AI off || return
          if [[ "$KEEP_SERVICES" == 0 ]]; then
          for m in $(ollama ps 2>/dev/null | awk 'NR>1{print $1}'); do timeout 15 ollama stop "$m" >/dev/null 2>&1; done
          [ -x "$CENTER_ROOT/agents/stack/control.sh" ] && "$CENTER_ROOT/agents/stack/control.sh" stop >/dev/null 2>&1
@@ -242,6 +243,16 @@ cmd_reorg() {
 sub="${1:-help}"; shift || true
 raw_args=("$@")
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTHROPIC_BASE_URL DEEPSEEK_API_KEY CLAUDECODE
+if [[ "$sub" == runner ]]; then
+    case "${raw_args[0]:-}" in
+      status) exec python3 "$RUNNER" --status ;;
+      pause-one) exec python3 "$RUNNER" pause ;;
+      resume-one) exec python3 "$RUNNER" resume ;;
+      retry)
+        if [[ "${#raw_args[@]}" != 2 ]]; then say "Usage: az-agents runner retry TASK"; exit 2; fi
+        exec python3 "$RUNNER" retry "--task=${raw_args[1]}" ;;
+    esac
+fi
 FULL=0; LOCAL_OK=0; KEEP_SERVICES=0; DIR="$HOME"; PROMPT=""; PROBE=0; POS=()
 while [ $# -gt 0 ]; do
   case $1 in

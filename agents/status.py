@@ -3,12 +3,14 @@
 
 Used by `az-agents status --json` and the web launcher. Runner facts come from
 `runner.py --status-json` for every runner home, so the runner stays the single
-source of truth. Service checks are plain TCP connects to 127.0.0.1 and never
-start services or load models.
+source of truth. Service checks use TCP and HTTP readiness on 127.0.0.1 without starting
+services or loading models.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import fcntl
+from http.client import HTTPConnection, HTTPException
 import json
 import os
 from pathlib import Path
@@ -32,6 +34,11 @@ SERVICES = (
     ("n8n", "n8n", 5678),
     ("searxng", "SearXNG", 8888),
 )
+SERVICE_HEALTH = {
+    "ollama": "/api/tags", "open-webui": "/health", "comfyui": "/system_stats",
+    "litellm": "/health/readiness", "mcp": "/docs", "qdrant": "/",
+    "n8n": "/healthz", "searxng": "/",
+}
 AGENT_NAMES = {"claude": "Claude", "codex": "Codex GPT", "qwen": "Codex Qwen"}
 
 
@@ -70,6 +77,32 @@ def port_open(port, timeout=0.4):
         return False
 
 
+def service_state(port, endpoint):
+    if not port_open(port):
+        return "down"
+    connection = HTTPConnection("127.0.0.1", port, timeout=0.9)
+    try:
+        connection.request("GET", endpoint)
+        if 200 <= connection.getresponse().status < 300:
+            return "ready"
+    except (OSError, HTTPException):
+        pass
+    finally:
+        connection.close()
+    return "waiting"
+
+
+def aider_open():
+    try:
+        with (CONFIG / "aider.lock").open("r") as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except FileNotFoundError:
+        pass
+    return False
+
+
 def runner_snapshot(home):
     env = dict(os.environ, RUNNER_HOME=str(home))
     try:
@@ -106,10 +139,12 @@ def runner_summary(data):
 def collect():
     homes = runner_homes()
     with ThreadPoolExecutor(max_workers=len(SERVICES) + len(homes) or 1) as pool:
-        probes = {key: pool.submit(port_open, port) for key, _, port in SERVICES}
+        probes = {key: pool.submit(service_state, port, SERVICE_HEALTH[key]) for key, _, port in SERVICES}
         snapshots = [pool.submit(runner_snapshot, home) for home in homes]
-        services = [{"id": key, "name": name, "port": port, "up": probes[key].result()}
-                    for key, name, port in SERVICES]
+        services = []
+        for key, name, port in SERVICES:
+            state = probes[key].result()
+            services.append({"id": key, "name": name, "port": port, "up": state != "down", "state": state})
         runners = [future.result() for future in snapshots]
     # Agent limits live in the primary runner state (shared with az-agents).
     agents = []
@@ -126,6 +161,7 @@ def collect():
         "services": services,
         "agents": agents,
         "runners": [runner_summary(data) for data in runners],
+        "aider_open": aider_open(),
         "local_ai": config_value("LOCAL_AI", "off"),
         # Profiles arrive with task 26 and are off by default.
         "profile": {"enabled": config_value("PROFILES", "off") == "on",
