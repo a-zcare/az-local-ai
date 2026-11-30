@@ -216,8 +216,8 @@ def check():
         if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
             action = None
         source = "https://code.visualstudio.com/docs/remote/wsl" if step == "vscode" and wsl_host() else SOURCES[step]
-        if package_manager == "dnf" and step in {"base", "github", "docker", "vscode"}:
-            source = "https://docs.fedoraproject.org/en-US/quick-docs/dnf/" if step in {"base", "github"} else source
+        if package_manager == "dnf" and step in {"base", "github"}:
+            source = "https://docs.fedoraproject.org/en-US/quick-docs/dnf/"
         if status == "missing" and package_manager == "dnf" and step in {"docker", "vscode"}:
             action = None  # The linked official instructions cover system-specific repositories.
         steps.append({"id": step, "status": status, "state": state, "details": details, "action": action,

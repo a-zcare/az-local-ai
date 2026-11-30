@@ -99,7 +99,7 @@ if (( native && !browser_only )); then
         staging="$(mktemp -d "$data/.desktop-venv.XXXXXXXX")"
         trap 'rm -rf -- "$staging"' EXIT
         /usr/bin/python3 -m venv --system-site-packages "$staging"
-        "$staging/bin/python" -m pip --disable-pip-version-check install --only-binary=:all: -r "$here/requirements-linux.txt"
+        "$staging/bin/python" -m pip --disable-pip-version-check install --only-binary=:all: --no-binary=proxy-tools -r "$here/requirements-linux.txt"
         touch "$staging/.az-center-desktop-venv"
         mv -T -- "$staging" "$desktop_venv"
         trap - EXIT

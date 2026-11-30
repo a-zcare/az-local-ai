@@ -53,7 +53,8 @@ function setupView() {
     feedback.textContent = sw("checking");
     try {
       const result = await api("/api/setup/check");
-      rows.replaceChildren(...result.steps.filter(({ optional }) => !optional).map(renderRow));
+      const required = result.steps.filter((row) => !row.optional && !(row.id === "wsl" && row.status === "na"));
+      rows.replaceChildren(...required.map(renderRow));
       options.replaceChildren(...result.steps.filter(({ optional }) => optional).map(renderRow));
       resume.textContent = result.resume ? sw("resume", { step: sw(`step.${result.resume}`) }) : sw("ready");
       feedback.textContent = "";
