@@ -125,6 +125,9 @@ esac""",
         terminal.chmod(0o700)
         for key in ("AZ_UI_AGENTS", "TMUX", "TMUX_PANE", "WSL_DISTRO_NAME"):
             cls.env.pop(key, None)
+        # The fixture x-terminal-emulator above is the only terminal this server can open, so
+        # launches stay enabled even when the suite itself runs under AZ_NO_DESKTOP_LAUNCH=1.
+        cls.env["AZ_NO_DESKTOP_LAUNCH"] = ""
         cls.proc = subprocess.Popen([sys.executable, SERVER, "serve", "--port", "0"], env=cls.env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         info_file = cls.config / "az-agents/ui-server.json"
@@ -290,6 +293,45 @@ esac""",
             self.assertEqual(self.call(route + "check", "POST", {}, headers)[0], 403)
         finally:
             self.call("/api/ui", "PUT", {"sections": {"updates": True}}, headers)
+
+    def test_doctor_routes_validate_requests_and_settings(self):
+        route = "/api/doctor/"
+        headers = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call(route + "check", auth=None)[0], 401)
+        code, _, body = self.call(route + "check")
+        self.assertEqual(code, 200)
+        result = json.loads(body)
+        self.assertTrue(result["findings"] and set(result["counts"]) == {"problem", "warning", "info", "ok"})
+        self.assertEqual({row["check"] for row in result["findings"]} - set(result["groups"]), set())
+        self.assertEqual(self.call(route + "fix", "POST", {"fix": "chmod-settings", "confirmed": False})[0], 401)
+        for bad in ({"fix": "rm -rf /", "confirmed": True}, {"fix": "chmod-settings"},
+                    {"fix": "chmod-settings", "confirmed": "yes"}, {"fix": "chmod-settings", "confirmed": True, "x": 1}):
+            self.assertEqual(self.call(route + "fix", "POST", bad, headers)[0], 400)
+        secrets_file = self.config / "az-agents/secrets.env"
+        existed = secrets_file.exists()
+        if not existed:
+            secrets_file.write_text("")
+        mode = stat.S_IMODE(secrets_file.stat().st_mode)
+        secrets_file.chmod(0o644)
+        try:
+            for expected in ("fixed", "already-ok"):
+                code, _, body = self.call(route + "fix", "POST", {"fix": "chmod-settings", "confirmed": False}, headers)
+                self.assertEqual((code, json.loads(body)["status"]), (200, expected))
+                self.assertEqual(stat.S_IMODE(secrets_file.stat().st_mode), 0o600)
+            code, _, body = self.call(route + "fix", "POST", {"fix": "start-runner:nowhere", "confirmed": False}, headers)
+            self.assertEqual(code, 200)
+            self.assertEqual(json.loads(body)["status"], "already-ok")
+        finally:
+            secrets_file.chmod(mode)
+            if not existed:
+                secrets_file.unlink()
+        self.assertEqual(self.call(route + "report", "POST", {"x": 1}, headers)[0], 400)
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"doctor": False}}, headers)[0], 200)
+        try:
+            self.assertEqual(self.call(route + "check")[0], 403)
+            self.assertEqual(self.call(route + "report", "POST", {}, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"doctor": True}}, headers)
 
     def test_models_routes_respect_interface_settings(self):
         route = "/api/models/"
@@ -491,11 +533,17 @@ class Translations(unittest.TestCase):
         used |= {f"runnerWindow.{key}" for key in re.findall(r'\brw\("([\w.]+)"', runner)}
         models = (STATIC / "models.js").read_text()
         used |= {f"models.{key}" for key in re.findall(r'\bmw\("([\w.]+)"', models)}
+        doctor_js = (STATIC / "doctor.js").read_text()
+        used |= {f"doctor.{key}" for key in re.findall(r'\bdr\("([\w.]+)"', doctor_js)}
+        used |= {f"doctor.group.{name}" for name in re.findall(r'"(\w+)"', re.search(
+            r"const DOCTOR_GROUPS = \[(.*?)\]", doctor_js).group(1))}
+        codes = set(re.findall(r'finding\("[a-z]+", "([a-z0-9-]+)"', (ROOT / "agents/doctor.py").read_text()))
+        used |= {f"doctor.f.{code}.{part}" for code in codes | {"check-error"} for part in ("title", "why")}
         sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))
         used |= {f"nav.{name}" for name in sections}
         used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
                                                "execution", "unavailable")}
-        self.assertEqual(len(sections), 12)
+        self.assertEqual(len(sections), 13)
         self.assertLessEqual(used, set(en))
 
     def test_frontend_has_no_external_resources(self):

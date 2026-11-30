@@ -48,6 +48,7 @@ import parity
 import setup_wizard
 import settings
 import updates
+import doctor
 
 HOME = Path.home()
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
@@ -56,7 +57,8 @@ SERVER_FILE = CONFIG / "ui-server.json"
 UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
-LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
+STATE_HOME = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state"))
+LOG_FILE = STATE_HOME / "az-agents/ui-server.log"
 VERSION = updates.runtime_version(CENTER_ROOT)
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
@@ -253,6 +255,21 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, subprocess.SubprocessError):
             return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to check the setup state."})
 
+    def doctor_command(self, *args, timeout=120):
+        try:
+            rc, out, _ = az_agents("doctor", *args, timeout=timeout)
+            result = self.parse(out)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "command"})
+        if rc == 0 and result.get("status") == "terminal":
+            # Long or interactive repairs run in a visible terminal, never inside the server.
+            try:
+                parity.desktop.launch([agent_cli("doctor", "fix", result["fix"], "--confirmed", "--in-terminal")], str(HOME))
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                return self.send(HTTPStatus.BAD_GATEWAY, {"error": "terminal"})
+            result = {"status": "opened", "fix": result["fix"]}
+        return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, result)
+
     def update_command(self, action, *args):
         try:
             rc, out, _ = az_agents("update", action, *args, timeout=300 if action == "apply" else 120)
@@ -304,6 +321,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path == "/api/doctor/check":
+            if not settings.load_ui(UI_FILE)["sections"]["doctor"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            return self.doctor_command("check")
         if url.path == "/api/updates/list":
             if not settings.load_ui(UI_FILE)["sections"]["updates"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
@@ -396,6 +417,26 @@ class Handler(BaseHTTPRequestHandler):
                 if pattern.fullmatch(value):
                     return self.update_command(action, value)
             return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+        if self.command == "POST" and path in ("/api/doctor/fix", "/api/doctor/report", "/api/doctor/open-reports"):
+            if not ui["sections"]["doctor"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            if path == "/api/doctor/fix":
+                fix, confirmed = data.get("fix"), data.get("confirmed")
+                if (data.keys() != {"fix", "confirmed"} or type(confirmed) is not bool or not isinstance(fix, str)
+                        or not doctor.FIX_ID.fullmatch(fix)):
+                    return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+                return self.doctor_command("fix", fix, *(["--confirmed"] if confirmed else []), timeout=150)
+            if data:
+                return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+            if path == "/api/doctor/report":
+                return self.doctor_command("report", timeout=180)
+            folder = STATE_HOME / "az-agents/doctor-reports"
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                parity.desktop.open_folder(str(folder))
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                return self.send(HTTPStatus.BAD_GATEWAY, {"error": "open"})
+            return self.send(HTTPStatus.OK, {"opened": True})
         if path in ("/api/setup/plan", "/api/setup/run") and self.command == "POST":
             if not ui["sections"]["setup"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})

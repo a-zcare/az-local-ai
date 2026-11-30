@@ -1,7 +1,7 @@
 // AZ AI Center web launcher (no framework, no build step, no external requests).
 "use strict";
 
-const SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "updates", "settings"]
+const SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "updates", "settings"]
   .map((id) => ({ id }));
 // Inline stroke icons (24×24) so nothing depends on emoji fonts or external files.
 const ICONS = {
@@ -16,6 +16,7 @@ const ICONS = {
   accounts: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c1-4 4-6 8-6s7 2 8 6",
   updates: "M20 7v5h-5M4 17v-5h5M5 9a8 8 0 0 1 13-3l2 3M4 15l2 3a8 8 0 0 0 13-3",
   setup: "M5 4h14v16H5zM8 9l2 2 4-4M8 15h8",
+  doctor: "M3 12h4l2-5 4 10 2-5h6",
   settings: "M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1M15 4v4M9 10v4M17 16v4",
   pause: "M8 5v14M16 5v14",
   power: "M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0",
@@ -467,7 +468,7 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, updates: updatesView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, updates: updatesView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id]();
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));

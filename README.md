@@ -58,6 +58,13 @@ Release notes. If a newer release has a web launcher ZIP and SHA-256 file,
 and use **Roll back** to restore the app and bundled agents. Both actions
 keep your settings and take effect when you reopen the launcher. [Updates and rollback](launcher/web/README.md#updates)
 
+Open **Doctor** when something does not work. It checks WSL, disk space, memory and
+video memory, tools, sign-in, Ollama, stack services, runners, task files, settings
+permissions, shortcuts, the version and Agent Kit sources. Each problem explains why it
+matters. Safe fixes run with **Fix**; risky ones show the command and ask first.
+**Save report** writes a ZIP for support with keys, tokens and email addresses masked.
+[Doctor](launcher/web/README.md#doctor)
+
 
 ## Accounts in the web launcher
 
