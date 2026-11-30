@@ -77,7 +77,7 @@ spacy-loggers==1.0.5
 srsly==2.5.6
 sympy==1.14.0
 termcolor==3.3.0
-thinc==8.3.14
+thinc==10.0.0
 tokenizers==0.23.3
 torch @ https://download.pytorch.org/whl/cpu/torch-2.15.0%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl#sha256=0955c7e3446326293f48af18fad67872fa31dee5a36a87690eb9e5be8b465be3
 tqdm==4.70.1
