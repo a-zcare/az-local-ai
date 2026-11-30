@@ -25,7 +25,7 @@ DEFAULTS = {
               "roles": ["coding", "tests", "analysis", "report", "audit"],
               "title": "GPT / Codex CLI (subscription)"},
     "deepseek": {"backend": "command", "priority": 5, "enabled": False, "local": False, "paid": True,
-                 "roles": ["analysis", "coding"], "argv": [],
+                 "roles": ["analysis", "coding"], "argv": [], "api_key_env": "DEEPSEEK_API_KEY",
                  "title": "DeepSeek API (paid, off by default; needs argv and an explicit enable)"},
     "qwen": {"backend": "qwen", "priority": 3, "enabled": True, "local": True, "paid": False,
              "roles": ["audit", "tests"], "model": "",
@@ -69,6 +69,11 @@ def validate_entry(ident, entry):
     argv = entry.get("argv", [])
     if not isinstance(argv, list) or any(not isinstance(part, str) or not part for part in argv):
         raise ValueError(f"{ident}: argv must be a list of non-empty strings")
+    key_env = entry.get("api_key_env", "")
+    if not isinstance(key_env, str) or (key_env and (
+            entry["backend"] != "command" or entry["local"]
+            or not re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}_API_KEY", key_env))):
+        raise ValueError(f"{ident}: api_key_env must be an API key variable for a remote command adapter")
     if entry.get("local") and entry.get("kind") != "images" and any(
             role not in LOCAL_ROLES for role in roles):
         raise ValueError(f"{ident}: local text models may only take roles {', '.join(LOCAL_ROLES)}")

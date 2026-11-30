@@ -11,6 +11,8 @@
 auth.json
 credentials.json
 secrets/
+secrets.env
+.secrets.env.*
 data/
 workspace/
 logs/

@@ -370,7 +370,10 @@ summary { cursor: pointer; padding: var(--s1) 0; min-height: var(--target); font
 .status-table :is(th, td) { padding: var(--s2) var(--s1); text-align: start; border-bottom: 1px solid var(--line); }
 .status-table th { font-size: var(--small); color: var(--muted); }
 .status-table tr:last-child td { border-bottom: 0; }
-#parity-account-status { display: flex; flex-wrap: wrap; gap: var(--s2); }
+#accounts-data { display: grid; gap: var(--s3); }
+#accounts-data ul { overflow-wrap: anywhere; }
+.accounts-keys form { align-content: start; }
+.accounts-keys form > :is(h3, p) { margin: 0; }
 
 .media-head { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: var(--s2); }
 .media-head h2 { margin: 0; }

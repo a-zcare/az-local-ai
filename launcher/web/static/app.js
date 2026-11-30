@@ -264,10 +264,13 @@ function agentChip(agent, compact = false) {
   const cls = { running: "run", ok: "ok", quota: "warn", auth: "bad", network: "bad", execution: "warn" }[agent.state] || "";
   let text = `${agent.name}: ${t(`agent.${agent.state}`)}`;
   const details = [];
+  const account = compact && accountStatus(agent.id);
+  if (account) details.push(accountText(account));
   if (agent.retry_at) details.push(t("agent.until", { time: timeText(agent.retry_at) }));
   if (agent.reset_at) details.push(t("agent.reset", { time: timeText(agent.reset_at) }));
   if (details.length) text += ` · ${details.join(" · ")}`;
-  return chip(cls, compact ? agent.name : text, text);
+  const authState = account && ["signed-out", "missing"].includes(account.state) && agent.state !== "running";
+  return chip(authState ? "warn" : cls, compact ? agent.name : text, text);
 }
 
 function runnerChip(runner) {
@@ -311,9 +314,12 @@ function renderStatus() {
   }
   renderChips("services-chips", data.services.map((service) =>
     chip(service.state === "ready" ? "ok" : service.up ? "warn" : "", service.name,
-      `${service.name} · ${t(serviceLabel(service))} · ${t("layout.port")} ${service.port}`)));
+      `${service.name} · ${t(serviceLabel(service))} · ${t("layout.port")} ${service.port}`
+      + (service.id === "ollama" && accountStatus("ollama")?.state === "ready"
+        ? ` · ${aw("modelCount", { count: accountStatus("ollama").models.length })}` : ""))));
   renderChips("agents-chips", [...data.agents.map((agent) => agentChip(agent, true)),
-    chip(data.aider_open ? "ok" : "", "Aider", `Aider · ${t(data.aider_open ? "parity.open" : "parity.idle")}`)]);
+    chip(data.aider_open ? "ok" : "", "Aider", `Aider · ${t(data.aider_open ? "parity.open" : "parity.idle")}`),
+    ...accountsChips()]);
   renderChips("runners-chips", data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]);
   const profile = data.profile || {};
   renderChips("profile-chips", [profile.enabled && profile.active
@@ -346,6 +352,7 @@ async function refreshStatus() {
   updateParityStatus();
   updateRunnerStatus();
   updateMediaStatus();
+  void refreshAccounts();
 }
 
 async function changeSession(action) {
@@ -453,7 +460,7 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id] ? views[id]() : stubView(id);
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));

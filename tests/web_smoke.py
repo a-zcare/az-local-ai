@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -90,7 +91,11 @@ def main():
     real = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "az-agents/config"
     if real.is_file():  # same agent switches as the real installation, read-only copy
         shutil.copy(real, config / "az-agents/config")
-    env = dict(os.environ, XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(temp / "state"))
+    env = dict(os.environ, HOME=str(temp), XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(temp / "state"))
+    for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+                 "GH_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+        env.pop(name, None)
+    env["AZ_LOG_DIR"] = str(temp / "logs")
     proc, port, token = start_server(env)
     results, failures = [], []
 
@@ -114,6 +119,7 @@ def main():
                 page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}")
                 check(f"{tag} token removed from address", "token" not in page.url, page.url.split("?")[0])
                 page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
+                page.get_by_text("GitHub CLI", exact=True).first.wait_for(timeout=30000)
                 check(f"{tag} real status in top bar", page.locator("#agents-chips .chip").count() >= 3,
                       page.locator("#topbar").inner_text().replace("\n", " ")[:200])
                 page.locator(".nav-item[data-section='settings'] .nav-link").click()
@@ -307,6 +313,27 @@ def main():
                   popup.evaluate("document.body.classList.contains('solo') && getComputedStyle(document.getElementById('sidebar')).display === 'none'"))
             popup.set_viewport_size({"width": 1100, "height": 760})
             popup.screenshot(path=args.out / "separate-window-runner.png")
+            with page.expect_popup() as popup_info:
+                page.locator(".nav-item[data-section='accounts'] .nav-pop").click()
+            accounts = popup_info.value
+            accounts.wait_for_function("document.body.dataset.section === 'accounts'")
+            field = accounts.get_by_label("API key", exact=True)
+            field.wait_for()
+            check("separate Accounts window shows a masked API key field",
+                  field.get_attribute("type") == "password" and
+                  accounts.evaluate("document.body.classList.contains('solo')"))
+            key = secrets.token_urlsafe(32)
+            field.fill(key)
+            accounts.get_by_role("button", name="Save key").click()
+            accounts.get_by_text("Key saved.", exact=True).wait_for()
+            accounts.get_by_text("••••••••", exact=False).wait_for()
+            check("Accounts only displays the mask after saving",
+                  field.input_value() == "" and key not in accounts.locator("body").inner_text())
+            accounts.once("dialog", lambda dialog: dialog.accept())
+            accounts.get_by_role("button", name="Remove key").click()
+            accounts.get_by_text("No key saved", exact=True).wait_for()
+            check("removing the API key restores the empty state",
+                  accounts.get_by_role("button", name="Remove key").is_disabled())
             context.close()
 
             anonymous = browser.new_context().new_page()

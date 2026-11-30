@@ -42,6 +42,7 @@ WEB = Path(__file__).resolve().parent
 STATIC = WEB / "static"
 CENTER_ROOT = WEB.parent.parent
 sys.path.insert(0, str(CENTER_ROOT / "agents"))
+import accounts
 import parity
 import settings
 
@@ -53,7 +54,7 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-18"
+VERSION = "0.1.0-19"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -209,6 +210,16 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.BAD_GATEWAY, {"error": err.strip()[-2000:] or "Invalid runner response."}
         return (HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST), body
 
+    def accounts_command(self, action, data=None):
+        error = {"error": "Accounts operation failed."}
+        try:
+            rc, out, _ = az_agents("accounts", action, input_text=json.dumps(data) if data is not None else None)
+            if rc == 0:
+                return self.send(HTTPStatus.OK, self.parse(out))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        return self.send(HTTPStatus.BAD_GATEWAY if action == "status" else HTTPStatus.BAD_REQUEST, error)
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -244,6 +255,10 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
             return self.send(code, body)
+        if url.path == "/api/accounts/status":
+            if not settings.load_ui(UI_FILE)["sections"]["accounts"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Accounts is disabled in Settings."})
+            return self.accounts_command("status")
         if url.path == "/api/status":
             return self.send(HTTPStatus.OK, self.server.status.get())
         if url.path == "/api/ui":
@@ -298,9 +313,25 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         try:
             data = self.parse(raw)
-        except (ValueError, UnicodeDecodeError) as error:
-            return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        except (ValueError, UnicodeDecodeError):
+            return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON request."})
         ui = settings.load_ui(UI_FILE)
+        if path.startswith("/api/accounts/") and self.command == "POST":
+            if not ui["sections"]["accounts"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Accounts is disabled in Settings."})
+            action = path.removeprefix("/api/accounts/")
+            if action in ("save-key", "remove-key"):
+                return self.accounts_command(action, data)
+            if action == "auth":
+                provider, operation = data.get("provider"), data.get("operation")
+                if not isinstance(provider, str) or provider not in accounts.AUTH or operation not in ("login", "logout"):
+                    return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid terminal action."})
+                try:
+                    parity.desktop.launch([agent_cli("accounts", "auth", provider, operation)], str(HOME))
+                except (OSError, RuntimeError, subprocess.SubprocessError):
+                    return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to open a terminal."})
+                return self.send(HTTPStatus.OK, {"opened": True})
+            return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
         if path.startswith("/api/runner-window/") and self.command == "POST":
             action = path.removeprefix("/api/runner-window/")
             if action not in RUNNER_WRITE:

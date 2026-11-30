@@ -64,6 +64,27 @@ with Windows 11 and needs no compiled helper.
   image backend directly. Open **Images** and stop ComfyUI when done to free its memory.
   If an Ollama model is still resident, run `ollama stop <model>` after its chat finishes.
 
+## Accounts
+
+**Accounts** shows the sign-in status of Claude Code and Codex, GitHub CLI status and
+reported scopes for github.com, and the local Ollama service and model list. Ollama's
+terminal buttons manage the ollama.com sign-in; local models work independently.
+GitHub sign-in uses HTTPS as the Git protocol. Refresh the section after completing a
+terminal sign-in or sign-out. The section can be detached from the sidebar and disabled
+in Settings. The top bar shows the CLI status alongside the runner and service indicators.
+
+An API provider is a remote `command` executor with an `api_key_env` field in the executor
+registry. For example, DeepSeek declares `DEEPSEEK_API_KEY`. A saved key is shown as a
+fixed-length mask with its modification time. Save or remove keys in Accounts, or use
+`az-agents accounts save-key` and `az-agents accounts remove-key` with a JSON object on
+stdin. The web launcher and CLI store API keys in `~/.config/az-agents/secrets.env` with
+mode `0600` on Linux or in WSL.
+
+Saving a key leaves the executor and paid-use settings as configured. A runner task
+selecting an enabled adapter receives its key through the named environment variable.
+Configure the adapter to use that variable directly and treat it as sensitive.
+The runner masks exact occurrences of the key in adapter output before logging it.
+
 ## Runner
 
 Open **Task queues** and select a runner. Set `RUNNER_HOMES` to a colon-separated
