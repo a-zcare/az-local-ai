@@ -51,7 +51,7 @@ fi
 mkdir -p "$data"
 runtime="$(mktemp -d "$data/runtime.XXXXXXXX")"
 mkdir -p "$runtime/launcher"
-cp -a -- "$root/agents" "$runtime/"
+cp -a -- "$root/LICENSE" "$root/THIRD_PARTY_LICENSES.md" "$root/agents" "$runtime/"
 cp -a -- "$root/launcher/web" "$runtime/launcher/"
 mkdir -p "$runtime/launcher/windows" "$runtime/workflows/comfyui/api"
 cp -- "$root/workflows/comfyui/api/fast.json" "$runtime/workflows/comfyui/api/"

@@ -528,7 +528,7 @@ class SideBySideInstall(unittest.TestCase):
             self.assertEqual(len(list(web.glob("runtime.*"))), 3)
             current = (web / "current").resolve()
             for name in ("agents/az-agents.sh", "agents/status.py", "launcher/web/server.py",
-                         "launcher/web/static/index.html"):
+                         "launcher/web/static/index.html", "LICENSE", "THIRD_PARTY_LICENSES.md"):
                 self.assertTrue((current / name).is_file(), name)
             desktop = (home / ".local/share/applications/az-ai-center-new.desktop").read_text()
             self.assertIn("Name=AZ AI Center (new)", desktop)
@@ -640,6 +640,8 @@ class WebUpdateTests(unittest.TestCase):
             self.assertEqual(self.installation.apply(self.tag)["status"], "updated")
         installed = self.installation.current()
         self.assertEqual((installed / "agents/README.md").read_bytes(), b"updated agents")
+        for name in updates.LICENSE_FILES:
+            self.assertEqual((installed / name).read_bytes(), (ROOT / name).read_bytes())
         self.assertEqual((installed / "launcher/web/README.md").read_bytes(), b"updated launcher")
         cli = ["bash", str(ROOT / "agents/az-agents.sh"), "update"]
         result = json.loads(subprocess.check_output(cli + ["list"], env=self.env))
