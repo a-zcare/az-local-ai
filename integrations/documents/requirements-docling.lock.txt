@@ -14,7 +14,7 @@ cuda-toolkit==13.2.2
 defusedxml==0.7.1
 dill==0.4.1
 doclang==0.10.1
-docling==2.153.0
+docling==2.154.0
 docling-core==2.108.0
 docling-ibm-models==4.0.5
 docling-parse==7.28.0
