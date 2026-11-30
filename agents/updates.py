@@ -76,7 +76,7 @@ def asset_name(tag):
 def runtime_file(path):
     """Shared packaging and extraction policy for app-owned runtime files."""
     return (str(path) in {"launcher/windows/az-agents.ico", "workflows/comfyui/api/fast.json"}
-            or ((path.parts[0] == "agents" and len(path.parts) > 1
+            or ((path.parts[:1] == ("agents",) and len(path.parts) > 1
                  or path.parts[:2] == ("launcher", "web") and len(path.parts) > 2)
                 and path.suffix in {".py", ".sh", ".ps1", ".js", ".css", ".svg", ".html",
                                     ".json", ".yaml", ".yml", ".md", ".txt"}))
