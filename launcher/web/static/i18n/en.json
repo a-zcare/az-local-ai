@@ -1,4 +1,7 @@
 {
+  "tray.open": "Open",
+  "tray.browser": "Open in browser",
+  "tray.quit": "Quit",
   "app.preview": "new",
   "status.services": "Services",
   "status.agents": "Agents",
@@ -136,6 +139,8 @@
   "parity.localState": "Local AI · {state}",
   "parity.localConfirm": "Disable local-agent selection? Services will keep running.",
   "parity.signInStartup": "Start AZ AI Center (new) at Windows sign-in",
+  "parity.linuxSignInStartup": "Start AZ AI Center at Linux sign-in",
+  "parity.startupUnavailable": "The systemd user service is unavailable.",
   "parity.queueLogs": "Queue and logs",
   "parity.runner.choose": "Task queue",
   "parity.runner.start": "Start or connect",

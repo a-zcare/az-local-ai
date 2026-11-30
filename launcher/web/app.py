@@ -6,7 +6,7 @@ The server runs in WSL (`server.py ensure` through wsl.exe) and listens on
 127.0.0.1; WSL forwards the connection from the Windows loopback interface.
 The window opens the browser address supplied by the server.
 Linux: the server runs locally. The window is pywebview (WebView2 / WebKitGTK);
-the tray icon is pystray. Without pywebview the same page opens in an app-style
+the tray uses pystray on Windows and Ayatana AppIndicator on Linux. Without pywebview the same page opens in an app-style
 Edge window (Windows) or the default browser. Closing the window hides it to the
 tray; "Quit" in the tray closes the window (the server keeps serving the browser
 until `az-agents ui stop`).
@@ -129,7 +129,7 @@ class Api:
         return True
 
 
-def start_tray(window, base, state):
+def start_windows_tray(window, base, state):
     try:
         import pystray
         from PIL import Image
@@ -155,29 +155,84 @@ def start_tray(window, base, state):
     return tray
 
 
+def start_linux_tray(window, base, state):
+    import gi
+    gi.require_version("AyatanaAppIndicator3", "0.1")
+    from gi.repository import AyatanaAppIndicator3 as Indicator, Gtk
+
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config")
+    try:
+        lang = json.loads((config / "az-agents/ui.json").read_text(encoding="utf-8")).get("lang")
+    except (OSError, ValueError, AttributeError):
+        lang = None
+    translations = json.loads((HERE / f"static/i18n/{'ru' if lang == 'ru' else 'en'}.json").read_text(encoding="utf-8"))
+
+    def show():
+        window.show()
+
+    def quit_app():
+        state["quitting"] = True
+        window.destroy()
+
+    tray = Indicator.Indicator.new("az-ai-center-new", str(HERE / "static/icon.svg"),
+                                   Indicator.IndicatorCategory.APPLICATION_STATUS)
+    menu = Gtk.Menu()
+    for key, command in (("open", show), ("browser", lambda: webbrowser.open(base)), ("quit", quit_app)):
+        item = Gtk.MenuItem.new_with_label(translations[f"tray.{key}"])
+        item.connect("activate", lambda _, action=command: action())
+        menu.append(item)
+    menu.show_all()
+    tray.set_menu(menu)
+    tray.set_status(Indicator.IndicatorStatus.ACTIVE)
+
+    def connection_changed(_, connected):
+        state["tray_connected"] = connected
+        if not connected and not state["quitting"]:
+            show()
+
+    tray.connect("connection-changed", connection_changed)
+    state["tray_connected"] = bool(tray.get_property("connected"))
+    state["tray"] = tray
+
+
 def run_window(base, view, smoke):
     import webview
     url = section_url(base, view) if view else base
     api = Api(base)
     window = webview.create_window(TITLE, url, js_api=api, width=1280, height=800, min_size=(480, 420))
     api._window = window
-    state = {"quitting": False, "tray": None}
+    state = {"quitting": False, "tray": None, "tray_connected": False}
+
+    def tray_visible():
+        return bool(state["tray"] and state["tray"].visible) if WINDOWS else state["tray_connected"]
 
     def on_closing():
-        if state["tray"] and not state["quitting"]:
+        if tray_visible() and not state["quitting"]:
             window.hide()  # minimise to tray instead of exiting
             return False
         return True
 
     def on_minimized():
-        if state["tray"] and state["tray"].visible:
+        if tray_visible():
             window.hide()
 
     window.events.closing += on_closing
     window.events.minimized += on_minimized
 
     def started():
-        state["tray"] = start_tray(window, base, state)
+        if WINDOWS:
+            state["tray"] = start_windows_tray(window, base, state)
+        else:
+            from gi.repository import GLib
+
+            def create_tray():
+                try:
+                    start_linux_tray(window, base, state)
+                except (ImportError, ValueError, RuntimeError) as error:
+                    print(f"Linux tray unavailable: {error}", file=sys.stderr)
+                return False
+
+            GLib.idle_add(create_tray)
         if not smoke:
             return
         result = {"ok": False}
@@ -209,16 +264,18 @@ def run_window(base, view, smoke):
             time.sleep(0.2)
         tray = state["tray"]
         time.sleep(1.5)
-        result["tray"] = bool(tray and tray.visible)
+        result["tray"] = tray_visible()
+        if not WINDOWS:
+            result["tray_created"] = bool(tray)
         result["close_hides_to_tray"] = on_closing() is False  # what the window's close button does
         window.show()  # no screen capture here: it could record other windows on the desktop
         Path(smoke).write_text(json.dumps(result), encoding="utf-8")
         state["quitting"] = True
-        if tray:
+        if WINDOWS and tray:
             tray.stop()
         window.destroy()
 
-    webview.start(started)  # private mode: the session cookie is never stored on disk
+    webview.start(started, gui=None if WINDOWS else "gtk")  # private mode: the session cookie is never stored on disk
 
 
 def main():

@@ -846,13 +846,13 @@ class SideBySideInstall(unittest.TestCase):
             (home / ".local/bin").mkdir(parents=True)
             (home / ".local/bin/az-agents").write_text("classic\n")
             env = {key: value for key, value in os.environ.items()
-                   if key not in ("WSL_DISTRO_NAME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME")}
+                   if key not in ("WSL_DISTRO_NAME", "WSL_INTEROP", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME")}
             env["HOME"] = temp
             script = ROOT / "launcher/web/install.sh"
             run = lambda *args: subprocess.run(["bash", script, *args], env=env, capture_output=True,
                                                text=True, timeout=60)
             for _ in range(3):  # repeated installs retain installed versions
-                result = run()
+                result = run("--browser-only")
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             web = home / ".local/share/az-ai-center/web"
             self.assertEqual(len(list(web.glob("runtime.*"))), 3)
@@ -861,13 +861,18 @@ class SideBySideInstall(unittest.TestCase):
                          "launcher/web/static/index.html", "LICENSE", "THIRD_PARTY_LICENSES.md"):
                 self.assertTrue((current / name).is_file(), name)
             desktop = (home / ".local/share/applications/az-ai-center-new.desktop").read_text()
-            self.assertIn("Name=AZ AI Center (new)", desktop)
+            self.assertIn("Name=AZ AI Center\n", desktop)
+            self.assertIn("--browser", desktop)
+            unit = home / ".config/systemd/user/az-ai-center-new.service"
+            self.assertTrue(unit.is_file())
+            self.assertFalse((unit.parent / "graphical-session.target.wants" / unit.name).exists())
             self.assertIn(str(web / "current/launcher/web/app.py"), desktop)
             self.assertEqual((home / ".local/bin/az-agents").read_text(), "classic\n")
             self.assertTrue(classic.is_dir())
             result = run("--uninstall")
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse(web.exists())
+            self.assertFalse(unit.exists())
             self.assertFalse((home / ".local/share/applications/az-ai-center-new.desktop").exists())
             self.assertTrue(classic.is_dir())
             self.assertEqual((home / ".local/bin/az-agents").read_text(), "classic\n")

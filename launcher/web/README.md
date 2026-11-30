@@ -11,7 +11,7 @@ Settings and session controls are available from the launcher and its local CLI.
 | --- | --- |
 | `server.py` | Python standard library HTTP server. Listens on `127.0.0.1` only (not configurable), default port 8770 (next free up to 8789). |
 | `static/` | Plain HTML, CSS and JavaScript. No CDN, no Node build, no external requests. Strings in `static/i18n/en.json` and `ru.json`. |
-| `app.py` | Window (pywebview: WebView2 on Windows, WebKitGTK on Linux) and tray icon (pystray). Minimizing or closing the window hides it to the tray; **Quit** in the tray closes it. Without pywebview it opens an Edge app window (Windows) or the browser. |
+| `app.py` | Window (pywebview: WebView2 on Windows, WebKitGTK on Linux) and tray icon (pystray on Windows, Ayatana AppIndicator on Linux). When a tray is available, minimizing or closing the window hides it to the tray; **Quit** in the tray closes it. Without pywebview it opens an Edge app window (Windows) or the browser. |
 | `install.sh` | Installs the runtime and the shortcut/`.desktop` entry, or removes them (`--uninstall`). |
 | `install-windows.ps1` | Windows part, called by `install.sh` from WSL. |
 
@@ -33,7 +33,10 @@ installed. On Windows, the sign-in option manages the new launcher's own Startup
 This uses the WebView2 that ships
 with Windows 11 and needs no compiled helper.
 
-**Linux.** Everything runs locally. Full Linux support and checks are task 28.
+**Linux.** The server and WebKitGTK window both run natively. The [Linux installation
+section](../../README.md#linux) covers packages, the launcher menu, browser-only mode
+and optional systemd sign-in startup. The desktop venv stays beside the versioned
+runtime so manual updates and rollback can keep using it.
 
 ## Chat and Images
 

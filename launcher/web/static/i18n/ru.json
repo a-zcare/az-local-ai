@@ -1,4 +1,7 @@
 {
+  "tray.open": "Открыть",
+  "tray.browser": "Открыть в браузере",
+  "tray.quit": "Выход",
   "app.preview": "новый",
   "status.services": "Сервисы",
   "status.agents": "Агенты",
@@ -136,6 +139,8 @@
   "parity.localState": "Локальный ИИ · {state}",
   "parity.localConfirm": "Отключить выбор локального агента? Сервисы продолжат работу.",
   "parity.signInStartup": "Запуск AZ AI Center (new) при входе в Windows",
+  "parity.linuxSignInStartup": "Запуск AZ AI Center при входе в Linux",
+  "parity.startupUnavailable": "Пользовательская служба systemd недоступна.",
   "parity.queueLogs": "Очередь и журналы",
   "parity.runner.choose": "Очередь задач",
   "parity.runner.start": "Запустить или подключиться",

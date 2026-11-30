@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 from pathlib import Path
 import re
 import shlex
@@ -82,7 +81,7 @@ def works(*argv):
 
 
 def wsl_host():
-    return bool(os.getenv("WSL_DISTRO_NAME")) or "microsoft" in platform.release().lower()
+    return bool(os.getenv("WSL_DISTRO_NAME")) or bool(os.getenv("WSL_INTEROP"))
 
 
 def wsl_state():
@@ -205,6 +204,7 @@ def check():
         "aider": (tool_state("aider"), {}),
     }
     steps = []
+    package_manager = "apt" if apt_system() else "dnf" if shutil.which("dnf") else None
     for step in SOURCES:
         status, details = rows[step]
         state = ("ok" if status in {"ready", "signed-in", "na"} else
@@ -216,9 +216,14 @@ def check():
         if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
             action = None
         source = "https://code.visualstudio.com/docs/remote/wsl" if step == "vscode" and wsl_host() else SOURCES[step]
+        if package_manager == "dnf" and step in {"base", "github", "docker", "vscode"}:
+            source = "https://docs.fedoraproject.org/en-US/quick-docs/dnf/" if step in {"base", "github"} else source
+        if status == "missing" and package_manager == "dnf" and step in {"docker", "vscode"}:
+            action = None  # The linked official instructions cover system-specific repositories.
         steps.append({"id": step, "status": status, "state": state, "details": details, "action": action,
                       "optional": step in OPTIONAL, "source": source})
-    return {"steps": steps, "resume": next((item["id"] for item in steps
+    return {"platform": "wsl" if wsl_host() else "linux", "package_manager": package_manager,
+            "steps": steps, "resume": next((item["id"] for item in steps
                                             if item["state"] != "ok" and not item["optional"]), None)}
 
 
