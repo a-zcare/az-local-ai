@@ -5,10 +5,12 @@ import json
 import re
 import stat
 import subprocess
+import sys
 import zipfile
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "agents"))
 DOCUMENTS = {"README.md", "README.ru.md", "INSTALL.md", "TROUBLESHOOTING.md",
              "SECURITY.md", "FAQ.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_LICENSES.md", "RELEASE_READINESS.md"}
 ROOT_FILES = DOCUMENTS | {"Install-LocalAI.cmd", "install.sh", "compose.yaml", ".env.example"}
@@ -47,7 +49,7 @@ def selected(path):
     )
 
 
-def files(revision):
+def files(revision, include=selected):
     content = {}
     for record in git("ls-tree", "-rz", revision).split(b"\0"):
         if not record:
@@ -61,7 +63,7 @@ def files(revision):
             raise ValueError(f"Unexpected tracked entry: {path}")
         data = git("cat-file", "blob", blob)
         scan(path, data)
-        if selected(path):
+        if include(path):
             content[str(path)] = data
     return content
 
@@ -72,13 +74,35 @@ def add(archive, path, content):
     archive.writestr(entry, content, compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
 
 
+def build_web(revision, output):
+    from updates import REQUIRED, VERSION_FILE, asset_name, runtime_file
+
+    content = files(revision, runtime_file)
+    if missing := REQUIRED - content.keys():
+        raise ValueError(f"Missing web release files: {sorted(missing)}")
+    output.mkdir(parents=True, exist_ok=True)
+    path = output / asset_name(json.loads(content[VERSION_FILE])["version"])
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, data in sorted(content.items()):
+            add(archive, name, data)
+    with zipfile.ZipFile(path) as archive:
+        if archive.testzip() is not None or set(archive.namelist()) != content.keys():
+            raise RuntimeError("Invalid web release archive")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    path.with_name(path.name + ".sha256").write_text(f"{digest}  {path.name}\n", encoding="ascii")
+    print(path)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--revision", default="HEAD")
     parser.add_argument("--output", type=Path, default=ROOT / "dist")
     parser.add_argument("--scan-only", action="store_true")
+    parser.add_argument("--web", action="store_true", help="Build the separate web launcher update ZIP")
     args = parser.parse_args()
     revision = git("rev-parse", "--verify", f"{args.revision}^{{commit}}").decode().strip()
+    if args.web and not args.scan_only:
+        return build_web(revision, args.output)
     content = files(revision)
     print(f"Tracked content scan passed for {revision[:12]}")
     if args.scan_only:

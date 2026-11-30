@@ -62,7 +62,7 @@ if (-not $SkipShortcuts) {
 
 [void][IO.Directory]::CreateDirectory($AppRoot)
 New-Item -ItemType File -Force -Path $marker | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'app.py') -Destination $AppRoot -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows_bootstrap.py') -Destination (Join-Path $AppRoot 'app.py') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'requirements-windows.txt') -Destination $AppRoot -Force
 $icon = Join-Path $PSScriptRoot '..\windows\az-agents.ico'
 if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination $AppRoot -Force }

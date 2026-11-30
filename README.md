@@ -52,6 +52,13 @@ The legacy **Install-LocalAI.cmd** is for the 0.1.0-alpha stack with its own WSL
 
 **Preview: AZ AI Center (new).** A web launcher for Windows and Linux is available in [launcher/web](launcher/web/README.md). It installs next to the classic window with `launcher/web/install.sh` and does not change it.
 
+Open **Updates → Check for updates** to compare versions and read the latest GitHub
+Release notes. If a newer release has a web launcher ZIP and SHA-256 file,
+**Update** verifies it before switching versions. Select an installed version
+and use **Roll back** to restore the app and bundled agents. Both actions
+keep your settings and take effect when you reopen the launcher. [Updates and rollback](launcher/web/README.md#updates)
+
+
 ## Accounts in the web launcher
 
 Open **Accounts** to check CLI sign-in, GitHub token scopes, local Ollama models and API key

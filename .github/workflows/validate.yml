@@ -46,6 +46,11 @@ jobs:
           python3 release/package.py
           cd dist
           sha256sum -c *.sha256
+      - name: Build web launcher update ZIP
+        run: |
+          python3 release/package.py --web --output dist/web
+          cd dist/web
+          sha256sum -c *.sha256
   windows:
     needs: validate
     runs-on: windows-latest

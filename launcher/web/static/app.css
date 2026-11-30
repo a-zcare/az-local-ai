@@ -539,3 +539,6 @@ body.solo .sidebar { display: none; }
   max-height: 45vh;
   overflow: auto;
 }
+
+#updates-notes { max-height: 20rem; }
+#updates-versions { max-width: 100%; }

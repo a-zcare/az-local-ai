@@ -24,10 +24,10 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "updates", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Updates", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Обновления", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -91,7 +91,7 @@ def main():
     real = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "az-agents/config"
     if real.is_file():  # same agent switches as the real installation, read-only copy
         shutil.copy(real, config / "az-agents/config")
-    env = dict(os.environ, HOME=str(temp), XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(temp / "state"))
+    env = dict(os.environ, HOME=str(temp), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(temp / "data"), XDG_STATE_HOME=str(temp / "state"))
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
                  "GH_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         env.pop(name, None)
@@ -161,7 +161,13 @@ def main():
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
             csp_errors = []
-            page.on("console", lambda msg: csp_errors.append(msg.text) if msg.type == "error" else None)
+            def record_console(message):
+                expected = (message.location["url"].endswith("/api/updates/apply")
+                            and "400" in message.text)
+                if message.type == "error" and not expected:
+                    csp_errors.append(message.text)
+
+            page.on("console", record_console)
             page.on("pageerror", lambda error: csp_errors.append(str(error)))
             page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}")
             page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
@@ -268,6 +274,57 @@ def main():
                   and dialog.locator("pre").inner_text() == "wsl --install -d Ubuntu")
             page.keyboard.press("Escape")
             page.screenshot(path=args.out / "setup-fixture.png")
+            update_calls = []
+            release_notes = "Changes in the launcher\n" + "A" * 320 + "\n<em>Plain text</em>"
+
+            def update_fixture(route):
+                action = route.request.url.rsplit("/", 1)[1]
+                update_calls.append((action, route.request.method, route.request.post_data_json))
+                if action == "list":
+                    route.fulfill(json={"status": "ready", "installed": "v3.0.1", "versions": [
+                        {"id": "runtime.active", "version": "v3.0.1", "active": True},
+                        {"id": "runtime.old", "version": "0.1.0-22", "active": False},
+                    ]})
+                elif action == "check":
+                    route.fulfill(json={"status": "available", "latest": "v3.0.10", "notes": release_notes})
+                elif action == "apply":
+                    route.fulfill(status=400, json={"error": "checksum"})
+                else:
+                    route.fulfill(json={"status": "rolled-back", "installed": "0.1.0-22", "restart_required": True})
+
+            page.route("**/api/updates/*", update_fixture)
+            page.locator(".nav-item[data-section='updates'] .nav-link").click()
+            check_button = page.get_by_role("button", name="Check for updates")
+            page.locator("#updates-installed").filter(has_text="v3.0.1").wait_for()
+            check("Updates opens with only a local version list", update_calls == [("list", "GET", None)])
+            check_button.click()
+            page.locator("#updates-notes").wait_for()
+            check("Explicit update check shows version and literal notes",
+                  update_calls[-1] == ("check", "POST", {}) and
+                  page.locator("#updates-latest").inner_text().endswith("v3.0.10") and
+                  page.locator("#updates-notes").text_content() == release_notes and
+                  page.locator("#updates-notes em").count() == 0)
+            section_box = page.locator("#section-body").bounding_box()
+            fitting = []
+            for item in page.locator("#section-body .card, #section-body button, #updates-versions").all():
+                if item.is_visible():
+                    box = item.bounding_box()
+                    fitting.append(box["x"] >= section_box["x"] and
+                                   box["x"] + box["width"] <= section_box["x"] + section_box["width"] + 1)
+            check("Updates fits a narrow layout with long release notes",
+                  bool(fitting) and all(fitting) and
+                  page.locator("#updates-notes").evaluate("(el) => el.scrollWidth <= el.clientWidth"))
+            page.get_by_role("button", name="Update", exact=True).click()
+            page.get_by_text("SHA-256 verification failed.", exact=False).wait_for()
+            check("Update failure retains the installed version",
+                  update_calls[-1] == ("apply", "POST", {"tag": "v3.0.10"})
+                  and page.locator("#updates-installed").inner_text().endswith("v3.0.1"))
+            page.screenshot(path=args.out / "updates-fixture.png")
+            page.locator("#updates-versions").select_option("runtime.old")
+            page.get_by_role("button", name="Roll back").click()
+            page.get_by_text("Version 0.1.0-22 is ready.", exact=False).wait_for()
+            check("Rollback sends only the selected runtime and shows restart instructions",
+                  update_calls[-1] == ("rollback", "POST", {"runtime": "runtime.old"}) and check_button.is_disabled())
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 
