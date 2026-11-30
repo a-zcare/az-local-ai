@@ -10,6 +10,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from test_release import configuration, stack, ROOT
+os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, terminals or Explorer during tests
 
 
 def request(url, data=None, token=None):

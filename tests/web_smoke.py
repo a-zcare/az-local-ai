@@ -20,6 +20,7 @@ import tempfile
 import time
 
 from playwright.sync_api import sync_playwright
+os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, terminals or Explorer during tests
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
