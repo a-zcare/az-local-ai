@@ -43,18 +43,17 @@ STATIC = WEB / "static"
 CENTER_ROOT = WEB.parent.parent
 sys.path.insert(0, str(CENTER_ROOT / "agents"))
 import parity
+import settings
 
 HOME = Path.home()
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
 TOKEN_FILE = CONFIG / "ui-token"
 SERVER_FILE = CONFIG / "ui-server.json"
 UI_FILE = CONFIG / "ui.json"
+ROLES_FILE = CONFIG / "roles.json"
+SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-18a3"
-LANGS = ("en", "ru")
-THEMES = ("dark", "light", "system")
-SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings")
-UI_DEFAULTS = {"lang": "en", "theme": "dark", "scale": 1.0, "sections": {name: True for name in SECTIONS}}
+VERSION = "0.1.0-18a4"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -85,35 +84,11 @@ def load_token(create=True):
     return token
 
 
-def load_ui():
-    data = json.loads(json.dumps(UI_DEFAULTS))
+def session_phase():
     try:
-        stored = json.loads(UI_FILE.read_text(encoding="utf-8"))
+        return settings.read_json(SESSION_FILE).get("phase")
     except (OSError, ValueError):
-        stored = {}
-    try:
-        data.update(validate_ui(stored if isinstance(stored, dict) else {}, partial=True))
-    except ValueError:
-        pass
-    return data
-
-
-def validate_ui(patch, partial=False):
-    clean = {}
-    for key, value in patch.items():
-        if key == "lang" and value in LANGS:
-            clean[key] = value
-        elif key == "theme" and value in THEMES:
-            clean[key] = value
-        elif key == "scale" and isinstance(value, (int, float)) and not isinstance(value, bool) and 0.8 <= value <= 1.6:
-            clean[key] = round(float(value), 2)
-        elif key == "sections" and isinstance(value, dict) and all(
-                name in SECTIONS and isinstance(flag, bool) for name, flag in value.items()):
-            # Home and Settings stay reachable so a user can always turn sections back on.
-            clean[key] = {**UI_DEFAULTS["sections"], **value, "home": True, "settings": True}
-        elif not partial:
-            raise ValueError(f"invalid setting: {key}")
-    return clean
+        return "unknown"
 
 
 def agent_cli(*args):
@@ -236,10 +211,27 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/status":
             return self.send(HTTPStatus.OK, self.server.status.get())
         if url.path == "/api/ui":
-            return self.send(HTTPStatus.OK, load_ui())
+            return self.send(HTTPStatus.OK, settings.load_ui(UI_FILE))
         if url.path == "/api/parity":
             return self.send(HTTPStatus.OK, parity.preferences(CONFIG))
+        if url.path == "/api/settings/roles":
+            try:
+                return self.send(HTTPStatus.OK, settings.load_library(ROLES_FILE))
+            except (OSError, ValueError):
+                return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to read roles.json."})
+        if url.path == "/api/settings/skills":
+            rc, out, err = az_agents("skills", "status")
+            try:
+                if rc == 0:
+                    return self.send(HTTPStatus.OK, {"skills": json.loads(out)["available"]})
+            except (ValueError, KeyError):
+                pass
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to read the Agent Kit catalog."})
+        if url.path == "/api/session":
+            return self.send(HTTPStatus.OK, {"phase": session_phase()})
         if url.path == "/api/chat/workflow":
+            if not settings.load_ui(UI_FILE)["sections"]["chat"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Chat is disabled in Settings."})
             return self.send(HTTPStatus.OK, CHAT_WORKFLOW.read_bytes(), headers=(
                 ("Content-Disposition", 'attachment; filename="az-chat-fast.json"'),))
         if url.path.startswith("/api/"):
@@ -272,27 +264,81 @@ class Handler(BaseHTTPRequestHandler):
             data = self.parse(raw)
         except (ValueError, UnicodeDecodeError) as error:
             return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-        if path == "/api/ui" and self.command == "PUT":
+        ui = settings.load_ui(UI_FILE)
+        if path in ("/api/ui", "/api/settings/roles") and self.command == "PUT":
             try:
-                merged = load_ui() | validate_ui(data)
+                with self.server.settings_lock:
+                    if path == "/api/ui":
+                        patch = settings.validate_ui(data)
+                        folder = patch.get("defaults", {}).get("folder")
+                        if folder:
+                            patch["defaults"]["folder"] = parity.desktop.project_path(folder)
+                        merged = settings.merge_ui(settings.load_ui(UI_FILE), patch)
+                        target = UI_FILE
+                    else:
+                        current = settings.load_library(ROLES_FILE)
+                        if current["revision"] != data.get("revision"):
+                            return self.send(HTTPStatus.CONFLICT, {"error": "Settings changed. Reopen the section and retry."})
+                        merged = settings.edit_library(current, data)
+                        target = ROLES_FILE
+                    write_private(target, json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
             except ValueError as error:
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
-            write_private(UI_FILE, json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
+            except OSError:
+                return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to save settings."})
             return self.send(HTTPStatus.OK, merged)
+        if path in ("/api/stop-all", "/api/resume-all") and self.command == "POST":
+            if not ui["features"]["sessionControls"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Session controls are disabled in Settings."})
+            lock = self.server.session_lock
+            if not lock.acquire(blocking=False):
+                return self.send(HTTPStatus.CONFLICT, {"error": "A session, runner or stack action is running."})
+            try:
+                result = az_agents(path.removeprefix("/api/"), timeout=360)
+            finally:
+                self.server.status.stamp = 0.0
+                lock.release()
+            code, body = parity.output(*result, phase=session_phase())
+            return self.send(code, body)
         if path in ("/api/runner/pause", "/api/runner/resume") and self.command == "POST":
-            rc, out, err = az_agents("runner", path.rsplit("/", 1)[1])
-            self.server.status.stamp = 0.0
+            if not ui["features"]["runnerPause"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Runner pause is disabled in Settings."})
+            lock = self.server.session_lock
+            if not lock.acquire(blocking=False):
+                return self.send(HTTPStatus.CONFLICT, {"error": "A session, runner or stack action is running."})
+            try:
+                if session_phase() is not None:
+                    return self.send(HTTPStatus.CONFLICT, {"error": "Restore the saved session first."})
+                rc, out, err = az_agents("runner", path.rsplit("/", 1)[1])
+            finally:
+                self.server.status.stamp = 0.0
+                lock.release()
             return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
                              {"ok": rc == 0, "output": (out + err).strip()[-2000:]})
         if path.startswith("/api/parity/") and self.command == "POST":
             group = path.removeprefix("/api/parity/")
+            action = data.get("action")
+            section = {"agent": "agents", "runner": "runner", "skills": "skills", "accounts": "accounts"}.get(group)
+            stack_sections = {"only-chat": "chat", "images-async": "images", "images-stop": "images",
+                              "status": "home", "logs": "home"}
+            if group == "stack":
+                section = stack_sections.get(action, "services") if isinstance(action, str) else "services"
+                if ui["sections"]["services"]:
+                    section = "services"
+            settings_access = group == "agent" and action == "setting" and data.get("key") == "AGENT_ORDER"
+            if section and not ui["sections"][section] and not settings_access:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "This section is disabled in Settings."})
             lock = self.server.action_locks.get(group)
             if lock is None:
                 return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
             if not lock.acquire(blocking=False):
                 return self.send(HTTPStatus.CONFLICT, {"error": "An action in this section is already running."})
             try:
-                code, body = parity.dispatch(group, data, az_agents, agent_cli, CONFIG, write_private, LOG_FILE)
+                if group in ("stack", "runner") and session_phase() is not None and action not in (
+                        "status", "logs", "details", "open-logs", "open-pending"):
+                    code, body = HTTPStatus.CONFLICT, {"error": "Restore the saved session first."}
+                else:
+                    code, body = parity.dispatch(group, data, az_agents, agent_cli, CONFIG, write_private, LOG_FILE)
             except ValueError as error:
                 code, body = HTTPStatus.BAD_REQUEST, {"error": str(error)}
             except subprocess.CalledProcessError as error:
@@ -305,8 +351,6 @@ class Handler(BaseHTTPRequestHandler):
                 self.server.status.stamp = 0.0
                 lock.release()
             return self.send(code, body)
-        if path in ("/api/stop-all", "/api/resume-all") and self.command == "POST":
-            return self.send(HTTPStatus.NOT_IMPLEMENTED, {"error": "not implemented yet", "step": "18a4"})
         return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
     def static(self, path):
@@ -335,8 +379,10 @@ class Server(ThreadingHTTPServer):
         super().__init__((HOST, port), Handler)
         self.token = token
         self.status = StatusCache()
-        self.action_locks = {group: threading.Lock() for group in
-                             ("stack", "agent", "runner", "skills", "accounts", "desktop")}
+        self.settings_lock = threading.Lock()
+        self.session_lock = threading.Lock()
+        self.action_locks = {group: threading.Lock() for group in ("agent", "skills", "accounts", "desktop")}
+        self.action_locks.update(stack=self.session_lock, runner=self.session_lock)
 
 
 def bind(port=None):
@@ -441,7 +487,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("action", nargs="?", default="serve", choices=("serve", "ensure", "url", "status", "stop"))
     parser.add_argument("--port", type=int)
-    parser.add_argument("--view", choices=SECTIONS)
+    parser.add_argument("--view", choices=settings.SECTIONS)
     args = parser.parse_args(argv)
     os.umask(0o077)
     if args.action == "serve":

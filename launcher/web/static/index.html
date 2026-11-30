@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/app.css">
   <script src="/parity.js" defer></script>
   <script src="/media.js" defer></script>
+  <script src="/settings.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -36,8 +37,9 @@
       </section>
     </div>
     <div class="actions">
+      <span id="session-state" role="status" class="muted"></span>
       <button type="button" class="btn" id="btn-pause" disabled><span class="ico" data-icon="pause"></span><span id="btn-pause-text" data-i18n="actions.pause">Pause runner</span></button>
-      <button type="button" class="btn danger" id="btn-stop-all" disabled><span class="ico" data-icon="power"></span><span data-i18n="actions.stopAll">Stop all</span></button>
+      <button type="button" class="btn danger" id="btn-stop-all" disabled><span class="ico" data-icon="power"></span><span data-i18n="actions.stopAll">Stop all and save</span></button>
       <button type="button" class="btn ok" id="btn-resume-all" disabled><span class="ico" data-icon="play"></span><span data-i18n="actions.resumeAll">Resume all</span></button>
     </div>
   </header>

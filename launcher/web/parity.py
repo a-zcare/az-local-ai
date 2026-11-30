@@ -105,7 +105,7 @@ def skill_action(data, run):
     return output(*run(*command, timeout=180))
 
 
-def runner_env(home, *, stopping=False):
+def runner_env(home):
     """Find the tmux session belonging to this queue, without attaching or starting it."""
     base = home.name
     fallback = "az" if base == "az-runner" else (
@@ -118,15 +118,13 @@ def runner_env(home, *, stopping=False):
                           capture_output=True, text=True, timeout=5)
     occupied = set()
     for line in proc.stdout.splitlines():
-        session, pid, pane = line.split("\t", 2)
+        session, pid, _ = line.split("\t", 2)
         occupied.add(session)
         try:
             values = (Path("/proc") / pid / "environ").read_bytes().split(b"\0")
         except OSError:
             continue
         if b"RUNNER_HOME=" + os.fsencode(home) in values:
-            if stopping and pane != "0.0":
-                raise ValueError("The selected queue is outside the runner's stop pane.")
             return {"RUNNER_HOME": str(home), "AZ_TMUX_SESSION": session}
     if fallback in occupied:
         raise ValueError("The tmux session is already occupied.")
@@ -162,11 +160,12 @@ def runner_action(data, run, cli):
         if Path(task).name != task or task in (".", ".."):
             raise ValueError("Invalid task name.")
         return output(*run("runner", "retry", task, env=env))
-    if action == "pause":
-        return output(*run("runner", "pause-one", env=env))
-    if action not in ("start", "stop", "resume", "detach"):
+    if action in ("pause", "stop"):
+        return output(*run("runner", f"{action}-one", env=env))
+    if action not in ("start", "resume", "detach"):
         raise ValueError("Unknown runner action.")
-    env = runner_env(home, stopping=action == "stop")
+    env = runner_env(home)
+    env["AZ_CENTER_ROOT"] = str(Path(__file__).resolve().parents[2])
     script = home / "start.sh"
     if not script.is_file():
         raise ValueError("The runner start script is missing.")
@@ -174,8 +173,7 @@ def runner_action(data, run, cli):
         desktop.launch([["env", *[f"{key}={value}" for key, value in env.items()], "bash", str(script)]],
                        str(home))
         return output()
-    args = ("--stop",) if action == "stop" else ("--detach",)
-    commands = [cli("runner", "resume-one"), ["bash", str(script), *args]]
+    commands = [cli("runner", "resume-one"), ["bash", str(script), "--detach"]]
     if action == "resume":
         desktop.launch([["env", *[f"{key}={value}" for key, value in env.items()], *command]
                         for command in commands], str(home))

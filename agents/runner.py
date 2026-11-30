@@ -363,9 +363,16 @@ def attempt_locked(path, full, lock_fd, project_fd):
             print(f"- {name}: {message} {snapshot}", file=stream)
             print(git(repo, "status", "--short"), file=stream)
 
+    def run_attempt(command, attempt_log):
+        try:
+            return run(command, repo, attempt_log, lock_fd, project_fd)
+        except KeyboardInterrupt:
+            record(f"STOP: interrupted; task kept pending; {attempt_log}")
+            raise
+
     recovered_log = LOGS / f"{name}.{previous}.recover.verify.log"
     if previous and verify and (not output or (output.is_file() and output.stat().st_size)) and not recovered_log.exists():
-        rc, _ = run(["bash", "-c", verify], repo, recovered_log, lock_fd, project_fd)
+        rc, _ = run_attempt(["bash", "-c", verify], recovered_log)
         if rc == 0:
             record(f"DONE: recovered verified output from attempt {previous}; {recovered_log}")
             atomic(receipt, hashlib.sha256(task_text.encode()).hexdigest())
@@ -413,7 +420,7 @@ def attempt_locked(path, full, lock_fd, project_fd):
     if skill_context:
         full_prompt += "\n\nOptional project guidance:\n" + skill_context
     invocation = argv if deterministic else argv + [full_prompt]
-    rc, tail = run(invocation, repo, logfile, lock_fd, project_fd)
+    rc, tail = run_attempt(invocation, logfile)
     now = int(time.time())
     if deterministic:
         kind, retry, reset = ("execution", now + POLL, None) if rc else ("ok", 0, None)
@@ -423,7 +430,7 @@ def attempt_locked(path, full, lock_fd, project_fd):
         if output and (not output.is_file() or not output.stat().st_size):
             kind = "verification"
         if kind == "ok" and verify:
-            rc, _ = run(["bash", "-c", verify], repo, LOGS / f"{name}.{attempt}.verify.log", lock_fd, project_fd)
+            rc, _ = run_attempt(["bash", "-c", verify], LOGS / f"{name}.{attempt}.verify.log")
             if rc:
                 kind = "verification"
     if kind == "ok" and not deterministic:
@@ -455,6 +462,10 @@ def observe(agent, kind, retry, reset):
 
 def iso(timestamp):
     return datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds") if timestamp else None
+
+
+def paused():
+    return any((STATE / flag).exists() for flag in ("paused", "session-paused"))
 
 
 def snapshot():
@@ -493,7 +504,7 @@ def snapshot():
             "available_at": iso(number(STATE / f"{agent}.available")),
         })
     return {
-        "home": str(ROOT), "active": running, "paused": (STATE / "paused").exists(),
+        "home": str(ROOT), "active": running, "paused": paused(),
         "current": current if running else {"status": "stopped", "last": current},
         "queue": {folder: sorted(path.stem for path in (ROOT / folder).glob("*.md"))
                   for folder in ("pending", "done", "failed")},
@@ -577,6 +588,9 @@ def main():
         pause = STATE / "paused"
         if args.action == "pause":
             atomic(pause, "1")
+        elif (STATE / "session-paused").exists():
+            print("Queue is saved. Use az-agents resume-all.", file=sys.stderr)
+            return 1
         else:
             pause.unlink(missing_ok=True)
         return 0
@@ -603,11 +617,11 @@ def main():
                 pending = sorted((ROOT / "pending").glob("*.md"))
                 if args.task:
                     pending = [p for p in pending if p.stem == args.task]
-                if (STATE / "paused").exists() or not pending:
-                    paused = (STATE / "paused").exists()
-                    heartbeat("paused" if paused else "idle")
+                if paused() or not pending:
+                    is_paused = paused()
+                    heartbeat("paused" if is_paused else "idle")
                     if args.once or (args.task and not pending):
-                        return 3 if paused else 0
+                        return 3 if is_paused else 0
                     time.sleep(POLL)
                     continue
                 for path in pending:
@@ -633,7 +647,7 @@ def main():
                             return 4 if outcome == "failed" else 0
                     if outcome == "retry":
                         break
-                    if (STATE / "paused").exists():
+                    if paused():
                         break
                 else:
                     remaining = [path.stem for path in pending if path.is_file()]

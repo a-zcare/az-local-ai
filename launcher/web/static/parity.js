@@ -157,13 +157,17 @@ function servicesView() {
       card("applications", actions(
         ...localApps.map((app) => stackButton(app[1], app)),
         ...["aider", "continue"].map((action) =>
-          actionButton(action, (event) => launchAgent(action, state.parity.project, event.currentTarget)))))),
+          actionButton(action, (event) => launchAgent(action, defaultProject(), event.currentTarget)))))),
     reportBox(),
   ];
 }
 
+function defaultProject() {
+  return state.ui.defaults.folder || state.parity.project;
+}
+
 function projectEditor() {
-  const input = el("input", { id: "parity-project", type: "text", value: state.parity.project });
+  const input = el("input", { id: "parity-project", type: "text", value: defaultProject() });
   const update = (result) => { if (!result.canceled) input.value = result.project; };
   return el("div", { class: "parity-project" }, inputField("project", input),
     actions(actionButton("pickFolder", (event) => perform("desktop", "folder", {}, event.currentTarget, update)),
@@ -189,7 +193,7 @@ function agentSettings() {
 }
 
 function agentsView() {
-  const full = el("input", { type: "checkbox", id: "parity-full",
+  const full = el("input", { type: "checkbox", id: "parity-full", checked: state.ui.defaults.permissions === "full",
     onchange: () => { if (full.checked && !window.confirm(p("fullConfirm"))) full.checked = false; } });
   const local = el("input", { type: "checkbox", id: "parity-local" });
   const start = (action, event) => {
@@ -285,7 +289,7 @@ function skillForm(entries) {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(event.currentTarget));
     if ("copy" in body) body.copy = true;
-    if (["select", "preview"].includes(choice.value)) body.project = state.parity.project;
+    if (["select", "preview"].includes(choice.value)) body.project = defaultProject();
     if (["remove-source", "remove-custom"].includes(choice.value) && !window.confirm(p("skills.removeConfirm"))) return;
     perform("skills", choice.value, body, event.submitter);
   } }, inputField("skills.action", choice), fields,

@@ -1,12 +1,15 @@
 """API tests for the web launcher (launcher/web/server.py) and its JSON status sources."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
 import re
+import shlex
 import stat
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from urllib.error import HTTPError
@@ -44,7 +47,58 @@ class WebLauncherApi(unittest.TestCase):
         cls.env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(cls.config),
                        XDG_STATE_HOME=str(base / "state"), RUNNER_HOME=str(cls.runners[0]),
                        RUNNER_HOMES=":".join(map(str, cls.runners)), LOCAL_AI="off")
-        cls.env.pop("AZ_UI_AGENTS", None)
+        models = ["llm-fixture", "embedding-fixture"]
+
+        class OllamaFixture(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def response(self, data):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(data).encode())
+
+            def do_GET(self):
+                self.response({"models": [{"name": name} for name in models]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/generate" and body["keep_alive"] == 0:
+                    models.remove(body["model"])
+                self.response({})
+
+        cls.models = models
+        model_server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaFixture)
+        thread = threading.Thread(target=model_server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(model_server.server_close)
+        cls.addClassCleanup(model_server.shutdown)
+        cls.env.update(AZ_STACK_DIR=str(base / "fixture-stack"), AZ_OLLAMA_PORT=str(model_server.server_port))
+        cls.stack = Path(cls.env["AZ_STACK_DIR"])
+        cls.stack.mkdir()
+        (cls.stack / "compose.yaml").touch()
+        bins = base / ".local/bin"
+        bins.mkdir(parents=True)
+        docker = bins / "docker"
+        docker.write_text(
+            '#!/usr/bin/env bash\n'
+            'case "$*" in\n'
+            '  "info"|"compose version") exit 0 ;;\n'
+            '  "compose ps --status running --services") printf "open-webui\\nqdrant\\n" ;;\n'
+            '  "compose stop -t 20") [[ ! -f fail-stop ]] && echo "$*" >> actions.log ;;\n'
+            '  "compose start open-webui qdrant") echo "$*" >> actions.log ;;\n'
+            '  *) exit 2 ;;\n'
+            'esac\n')
+        docker.chmod(0o700)
+        # No native listener from the surrounding host belongs to this fixture.
+        ss = bins / "ss"
+        ss.write_text("#!/usr/bin/env bash\nexit 0\n")
+        ss.chmod(0o700)
+        systemctl = bins / "systemctl"
+        systemctl.write_text("#!/usr/bin/env bash\nexit 1\n")
+        systemctl.chmod(0o700)
+        for key in ("AZ_UI_AGENTS", "TMUX", "TMUX_PANE"):
+            cls.env.pop(key, None)
         cls.proc = subprocess.Popen([sys.executable, SERVER, "serve", "--port", "0"], env=cls.env,
                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         info_file = cls.config / "az-agents/ui-server.json"
@@ -76,7 +130,8 @@ class WebLauncherApi(unittest.TestCase):
             with OPENER.open(request, timeout=30) as reply:
                 return reply.status, dict(reply.headers), reply.read()
         except HTTPError as error:
-            return error.code, dict(error.headers), error.read()
+            with error:
+                return error.code, dict(error.headers), error.read()
 
     def test_token_file_is_private_and_random(self):
         path = self.config / "az-agents/ui-token"
@@ -162,6 +217,22 @@ class WebLauncherApi(unittest.TestCase):
         self.call("/api/ui", "PUT", {"lang": "en", "theme": "dark", "scale": 1, "sections": {"chat": True}},
                   {"X-AZ-UI": "1"})
 
+        header = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call("/api/ui", "PUT", {"features": {"runnerPause": False}}, header)[0], 200)
+        self.assertEqual(self.call("/api/runner/pause", "POST", {}, header)[0], 403)
+        self.assertEqual(self.call("/api/ui", "PUT", {"features": {"runnerPause": True}}, header)[0], 200)
+        self.assertEqual(self.call("/api/ui", "PUT", {"defaults": {"folder": "relative"}}, header)[0], 400)
+        library = "/api/settings/roles"
+        patch = {"collection": "formats", "id": "fixture", "revision": 0,
+                 "values": {"name": "Checklist", "instructions": "Use checkboxes."}}
+        self.assertEqual(self.call(library, auth=None)[0], 401)
+        self.assertEqual(self.call(library, "PUT", patch, header)[0], 200)
+        self.assertEqual(self.call(library, "PUT", patch, header)[0], 409)
+        invalid = {"collection": "roles", "id": "role", "revision": 1,
+                   "values": {"name": "Reviewer", "description": "", "rules": "", "format": "unknown", "skills": []}}
+        self.assertEqual(self.call(library, "PUT", invalid, header)[0], 400)
+        self.assertEqual(stat.S_IMODE((path.parent / "roles.json").stat().st_mode), 0o600)
+
     def test_body_size_limit(self):
         status, _, _ = self.call("/api/ui", "PUT", {"lang": "x" * 70000}, {"X-AZ-UI": "1"})
         self.assertEqual(status, 413)
@@ -176,10 +247,80 @@ class WebLauncherApi(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertFalse(any((home / "state/paused").exists() for home in self.runners))
 
-    def test_stop_all_is_reserved_for_a_later_step(self):
-        status, _, body = self.call("/api/stop-all", "POST", {}, {"X-AZ-UI": "1"})
-        self.assertEqual(status, 501)
-        self.assertEqual(json.loads(body)["step"], "18a4")
+    def test_stop_and_resume_preserves_the_copied_queue(self):
+        header = {"X-AZ-UI": "1"}
+        runner = ROOT / "agents/runner.py"
+        repo = Path(self.temp.name) / "work"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"],
+                       check=True)
+        pending = self.runners[0] / "pending/session-fixture.md"
+        script = repo / "fixture.sh"
+        script.write_text('#!/bin/sh\necho marker; while [ ! -f allow ]; do sleep 0.1; done; echo completed > result\n')
+        script.chmod(0o700)
+        pending.write_text(f"REPO={repo}\nAGENT=script\nSCRIPT=fixture.sh\nOUTPUT=result\n\nFixture\n")
+        original = pending.read_bytes()
+        home = self.runners[1]
+        (home / "state/paused").touch()
+        self.addCleanup((home / "state/paused").unlink, missing_ok=True)
+        command = [sys.executable, str(runner), "--once", "--task", pending.stem]
+        use_tmux = os.environ.get("AZ_TEST_TMUX") == "1"
+        if use_tmux:
+            tmux = ["tmux", "-S", str(self.stack / "queue.sock")]
+            subprocess.run([*tmux, "new-session", "-d", "-s", "fixture", "exec " + shlex.join(command)],
+                           env=self.env, check=True)
+            self.addCleanup(subprocess.run, [*tmux, "kill-server"], capture_output=True, env=self.env)
+        else:
+            proc = subprocess.Popen(command, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(proc.wait, 15)
+            self.addCleanup(lambda: proc.terminate() if proc.poll() is None else None)
+        log = self.runners[0] / "logs/session-fixture.script.1.log"
+        for _ in range(100):
+            if log.is_file() and "marker" in log.read_text():
+                break
+            time.sleep(0.05)
+        self.assertTrue(log.is_file(), "fixture runner never started")
+        self.assertEqual(self.call("/api/stop-all", "POST", {}, header, auth=None)[0], 401)
+        error_flag = self.stack / "fail-stop"
+        error_flag.touch()
+        self.addCleanup(error_flag.unlink, missing_ok=True)
+        status, _, body = self.call("/api/stop-all", "POST", {}, header)
+        self.assertEqual(status, 502, body)
+        self.assertEqual(json.loads(body)["phase"], "stopping")
+        self.assertEqual(self.call("/api/resume-all", "POST", {}, header)[0], 502)
+        error_flag.unlink()
+        status, _, body = self.call("/api/stop-all", "POST", {}, header)
+        self.assertEqual(status, 200, body)
+        if not use_tmux:
+            self.assertEqual(proc.wait(10), 130)
+        self.assertEqual(pending.read_bytes(), original)
+        self.assertTrue(all((queue / "state/paused").exists() for queue in self.runners))
+        self.assertIn("task kept pending", (repo / ".az/session-fixture.ledger.md").read_text())
+        self.assertFalse((self.runners[0] / "state/session-fixture.failures").exists())
+        session = self.config / "az-agents/session.json"
+        self.assertEqual(stat.S_IMODE(session.stat().st_mode), 0o600)
+        saved = json.loads(session.read_text())
+        self.assertEqual(saved["phase"], "stopped")
+        self.assertEqual(bool(saved["queues"][0]["invocation"]["tmux"]), use_tmux)
+        self.assertEqual(self.models, [])
+        self.assertEqual(self.call("/api/stop-all", "POST", {}, header)[0], 200)
+        self.assertEqual(self.call("/api/runner/resume", "POST", {}, header)[0], 409)
+        (repo / "allow").touch()
+        status, _, body = self.call("/api/resume-all", "POST", {}, header)
+        self.assertEqual(status, 200, body)
+        for _ in range(100):
+            if (self.runners[0] / "done/session-fixture.md").exists():
+                break
+            time.sleep(0.05)
+        self.assertEqual((self.runners[0] / "done/session-fixture.md").read_bytes(), original)
+        self.assertFalse((self.runners[0] / "state/paused").exists())
+        self.assertTrue((home / "state/paused").exists())
+        self.assertFalse(session.exists())
+        self.assertEqual((self.stack / "actions.log").read_text().splitlines(),
+                         ["compose stop -t 20", "compose start open-webui qdrant"])
+        self.assertEqual(self.call("/api/resume-all", "POST", {}, header)[0], 200)
 
 
 class Translations(unittest.TestCase):
@@ -188,7 +329,7 @@ class Translations(unittest.TestCase):
         ru = json.loads((STATIC / "i18n/ru.json").read_text())
         self.assertEqual(set(en), set(ru))
         used = set(re.findall(r'data-i18n="([\w.]+)"', (STATIC / "index.html").read_text()))
-        script = (STATIC / "app.js").read_text()
+        script = (STATIC / "app.js").read_text() + (STATIC / "settings.js").read_text()
         used |= set(re.findall(r'\bt\("([\w.]+)"', script))
         sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))
         used |= {f"nav.{name}" for name in sections}

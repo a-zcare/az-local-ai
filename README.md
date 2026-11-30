@@ -46,7 +46,7 @@ The default stack directory is `~/local-ai`. To change it for both CLI and GUI, 
 
 The legacy **Install-LocalAI.cmd** is for the 0.1.0-alpha stack with its own WSL distribution. Its profiles and update tooling are covered in the [legacy installation guide](INSTALL.md). Install the 3.0 launcher using the steps above.
 
-**Preview: AZ AI Center (new).** A web launcher for Windows and Linux is being built in [launcher/web](launcher/web/README.md). It installs next to the classic window with `launcher/web/install.sh` and does not change it.
+**Preview: AZ AI Center (new).** A web launcher for Windows and Linux is available in [launcher/web](launcher/web/README.md). It installs next to the classic window with `launcher/web/install.sh` and does not change it.
 
 ## Update or remove
 

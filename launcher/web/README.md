@@ -3,7 +3,7 @@
 Preview of the single launcher for Windows and Linux. It is installed **next to** the classic
 AZ AI Center window, which keeps working unchanged until the owner decides to switch.
 This preview includes the classic window controls and embedded Chat and Images.
-Roles, defaults and Stop all follow in 18a4.
+Settings and session controls are available from the launcher and its local CLI.
 
 ## Architecture
 
@@ -17,8 +17,8 @@ Roles, defaults and Stop all follow in 18a4.
 
 Service, agent, runner and Agent Kit operations use the existing `az-agents`, stack controller
 and runner commands. The runtime carries its own copy of `agents/`. Configuration and runner
-state are shared across the launchers. The web window stores its project folder in
-`~/.config/az-agents/web-project`; full rights are enabled for the current view only.
+state are shared across the launchers. The web launcher uses the last selected folder
+unless an explicit project default is set in Settings.
 
 Services opens each application after its HTTP readiness check succeeds. It uses the alternate
 loopback hostname for the application so the browser does not forward the launcher cookie.
@@ -63,6 +63,39 @@ with Windows 11 and needs no compiled helper.
   can also select **Legacy** function calling for this chat to send the prompt to the
   image backend directly. Open **Images** and stop ComfyUI when done to free its memory.
   If an Ollama model is still resident, run `ollama stop <model>` after its chat finishes.
+
+## Save and resume a session
+
+**Stop all and save** pauses every discovered queue (`RUNNER_HOMES` or the standard queue
+folders), interrupts each verified runner, stops the configured stack and unloads all
+models reported by the local Ollama server. The Ollama endpoint stays available for
+future requests. The runner keeps each interrupted task pending and writes its interruption
+to the project's `.az` ledger. The snapshot and progress of the operation are stored
+in `~/.config/az-agents/session.json` (mode 600).
+
+**Resume all** restores the services that were running, restarts previously active runners
+with their saved run flags, and restores each queue's original pause state. Local models
+load on demand. If either operation fails partway through, retry the same action to
+continue from the snapshot. Supported runners need Linux pidfds for verified signalling.
+
+From the side-by-side runtime in WSL or Linux:
+
+```bash
+~/.local/share/az-ai-center/web/current/agents/az-agents.sh stop-all
+~/.local/share/az-ai-center/web/current/agents/az-agents.sh resume-all
+```
+
+## Settings
+
+- **Interface** controls optional sections, separate section windows, runner and session
+  shortcuts, EN/RU, theme and scale. Home and Settings stay available.
+- **Roles and scenarios** edits roles with Agent Kit skills and rules, reusable task
+  prompts, and response formats. Templates can reference saved roles and formats.
+- **Defaults** sets the project's initial folder, the web agent launch permission mode
+  (safe by default), and the shared agent order in `az-agents/config`.
+
+Interface and launch defaults use `ui.json`. Roles, templates and formats use `roles.json`.
+Both files are private and local to `~/.config/az-agents`.
 
 ## Security
 

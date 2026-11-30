@@ -116,6 +116,11 @@ def main():
                 page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
                 check(f"{tag} real status in top bar", page.locator("#agents-chips .chip").count() >= 3,
                       page.locator("#topbar").inner_text().replace("\n", " ")[:200])
+                page.locator(".nav-item[data-section='settings'] .nav-link").click()
+                if page.locator("#set-scale").input_value() != str(dpr):
+                    page.locator("#set-scale").fill(str(dpr))
+                    page.locator("#set-scale").dispatch_event("change")
+                page.wait_for_function(f"getComputedStyle(document.documentElement).fontSize === '{15 * dpr:g}px'")
                 for lang in ("en", "ru"):
                     if lang == "ru":
                         page.locator(".nav-link").nth(SECTIONS.index("settings")).click()
@@ -131,7 +136,7 @@ def main():
                         body = page.locator("#section-body").inner_text().strip()
                         check(f"{tag} {lang} open {section}", title == LABELS[lang][index] and active == section and body,
                               title)
-                        if section in ("chat", "images"):
+                        if section in ("chat", "images", "settings") or (lang == "en" and dpr == 1):
                             page.screenshot(path=args.out / f"{section}-{lang}-{tag}.png")
                         problems = page.evaluate(LAYOUT_JS)
                         check(f"{tag} {lang} {section} layout", not problems, "; ".join(problems[:5]))
@@ -158,6 +163,47 @@ def main():
                 page.locator(".nav-link").nth(index).click()
             page.locator(".nav-link").nth(SECTIONS.index("settings")).click()
             page.wait_for_selector("#set-theme")
+            # Service availability is exercised deterministically with loopback fixtures,
+            # independent of whatever stack is running on the host.
+            actual = page.request.get(f"http://{BROWSER_HOST}:{port}/api/status").json()
+
+            def service_status(route):
+                for service in actual["services"]:
+                    if service["id"] in ("open-webui", "comfyui"):
+                        service.update(state="ready", up=True)
+                route.fulfill(json=actual)
+
+            page.route("**/api/status", service_status)
+            for section, media_port, title in (("chat", 3001, "Open WebUI"), ("images", 8190, "ComfyUI")):
+                page.route(f"http://apps.az-ai.localhost:{media_port}/**",
+                           lambda route: route.fulfill(content_type="text/html", body="<title>Fixture</title><p>Embedded fixture</p>"))
+                page.locator(f".nav-item[data-section='{section}'] .nav-link").click()
+                page.locator(f"iframe[title='{title}']").wait_for()
+                embedded = page.frame_locator(f"iframe[title='{title}']").get_by_text("Embedded fixture")
+                embedded.wait_for(state="visible")
+                check(f"{section} embeds its ready service", embedded.is_visible())
+                check(f"{section} opens separately", page.locator("#media-open").get_attribute("href") ==
+                      f"http://apps.az-ai.localhost:{media_port}")
+                page.screenshot(path=args.out / f"{section}-ready-fixture.png")
+            page.unroute("**/api/status", service_status)
+            session = {"phase": None}
+
+            def session_action(route):
+                session["phase"] = "stopped" if route.request.url.endswith("/stop-all") else None
+                route.fulfill(json={"ok": True, **session})
+
+            page.route("**/api/session", lambda route: route.fulfill(json=session))
+            page.route("**/api/stop-all", session_action)
+            page.route("**/api/resume-all", session_action)
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator("#btn-stop-all").click()
+            page.locator("#btn-resume-all:enabled").wait_for()
+            check("stop presents a saved session and disables runner pause",
+                  page.locator("#session-state").inner_text() == "Session saved" and
+                  page.locator("#btn-pause").is_disabled())
+            page.locator("#btn-resume-all").click()
+            page.locator("#btn-stop-all:enabled").wait_for()
+            check("resume returns to the initial controls", page.locator("#btn-resume-all").is_disabled())
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 
@@ -191,6 +237,67 @@ def main():
                 page.wait_for_timeout(100)
                 page.screenshot(path=args.out / f"home-adaptive-{width}x{height}.png")
             page.set_viewport_size({"width": 1280, "height": 800})
+            page.route("**/api/settings/skills", lambda route: route.fulfill(json={"skills": ["review"]}))
+            page.locator(".nav-item[data-section='settings'] .nav-link").click()
+            page.get_by_label("Images", exact=True).uncheck()
+            page.locator(".nav-item[data-section='images']").wait_for(state="detached")
+            page.get_by_label("Launcher section windows").uncheck()
+            page.locator(".nav-pop").first.wait_for(state="detached")
+            page.get_by_label("Pause runner shortcut").uncheck()
+            page.locator("#btn-pause").wait_for(state="hidden")
+            page.get_by_label("Stop and resume shortcuts").uncheck()
+            page.locator("#btn-stop-all").wait_for(state="hidden")
+            page.reload()
+            page.locator("#set-theme").wait_for()
+            check("section and feature choices persist after reload", page.locator(".nav-pop").count() == 0
+                  and page.locator(".nav-item[data-section='images']").count() == 0
+                  and not page.locator("#btn-pause").is_visible() and not page.locator("#btn-resume-all").is_visible())
+            page.get_by_label("Images", exact=True).check()
+            page.locator(".nav-item[data-section='images']").wait_for()
+            page.get_by_label("Launcher section windows").check()
+            page.locator(".nav-pop").first.wait_for()
+
+            folder = temp / "project"
+            folder.mkdir()
+            page.locator("#default-folder").fill(str(folder))
+            page.locator("#default-order").fill("codex,claude,qwen")
+            page.locator(".settings-grid > section").nth(1).get_by_role("button", name="Save").click()
+            page.wait_for_function("(folder) => document.getElementById('default-folder').defaultValue === folder", arg=str(folder))
+            page.locator(".nav-item[data-section='agents'] .nav-link").click()
+            check("default folder is used in Agents", page.locator("#parity-project").input_value() == str(folder))
+            page.locator(".nav-item[data-section='settings'] .nav-link").click()
+
+            def editor(collection):
+                panel = page.locator(f"[data-collection='{collection}']")
+                panel.locator("summary").click()
+                return panel
+
+            formats = editor("formats")
+            formats.get_by_label("Name").fill("Checklist")
+            formats.get_by_label("Format instructions").fill("Use checkboxes.")
+            formats.get_by_role("button", name="Save", exact=True).click()
+            formats.locator("option", has_text="Checklist").wait_for(state="attached")
+            roles = editor("roles")
+            roles.get_by_label("Name").fill("Reviewer")
+            roles.get_by_label("Description").fill("Reviews a proposed change.")
+            roles.get_by_label("Rules").fill("Explain each finding.")
+            roles.get_by_label("review", exact=True).check()
+            roles.get_by_label("Response format").select_option(label="Checklist")
+            roles.get_by_role("button", name="Save", exact=True).click()
+            roles.locator("option", has_text="Reviewer").wait_for(state="attached")
+            templates = editor("templates")
+            templates.get_by_label("Name").fill("Review a change")
+            templates.get_by_label("Task prompt").fill("Review the current diff.")
+            templates.get_by_label("Role", exact=True).select_option(label="Reviewer")
+            templates.get_by_label("Response format").select_option(label="Checklist")
+            templates.get_by_role("button", name="Save", exact=True).click()
+            templates.locator("option", has_text="Review a change").wait_for(state="attached")
+            data = json.loads((config / "az-agents/roles.json").read_text())
+            check("format, role skill, and template persisted and linked",
+                  data["roles"][0]["skills"] == ["review"] and
+                  data["roles"][0]["format"] == data["formats"][0]["id"] and
+                  data["templates"][0]["role"] == data["roles"][0]["id"])
+            page.screenshot(path=args.out / "settings-library-1280x800.png")
             with page.expect_popup() as popup_info:
                 page.locator(".nav-item[data-section='runner'] .nav-pop").click()
             popup = popup_info.value

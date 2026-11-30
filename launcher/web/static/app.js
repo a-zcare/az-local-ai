@@ -106,16 +106,26 @@ async function loadLanguage() {
   state.dict = await reply.json();
   document.documentElement.lang = state.ui.lang;
   document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
-  $("btn-stop-all").title = t("actions.soon");
-  $("btn-resume-all").title = t("actions.soon");
   $("sidebar").setAttribute("aria-label", t("nav.home"));
 }
 
-async function saveUi(patch) {
-  state.ui = await api("/api/ui", { method: "PUT", body: patch });
-  applyTheme();
-  if ("lang" in patch) await loadLanguage();
-  renderAll();
+let pendingUi = Promise.resolve();
+
+function saveUi(patch) {
+  pendingUi = pendingUi.then(() => persistUi(patch));
+  return pendingUi;
+}
+
+async function persistUi(patch) {
+  try {
+    state.ui = await api("/api/ui", { method: "PUT", body: patch });
+    applyTheme();
+    if ("lang" in patch) await loadLanguage();
+    renderAll();
+  } catch (error) {
+    toast(t("actions.failed", { error: error.message }));
+    renderAll();
+  }
 }
 
 // ----- navigation -----
@@ -133,10 +143,10 @@ function renderNav() {
       onclick: () => { location.hash = section.id; },
     }, el("span", { class: "nav-icon" }, icon(section.id)),
        el("span", { class: "nav-label", text: t(`nav.${section.id}`) })),
-    el("button", {
+    state.ui.features.popouts ? el("button", {
       type: "button", class: "nav-pop", title: t("nav.popout"), "aria-label": `${t("nav.popout")}: ${t(`nav.${section.id}`)}`,
       onclick: () => popout(section.id),
-    }, icon("popout")))));
+    }, icon("popout")) : null)));
 }
 
 function popout(id) {
@@ -147,7 +157,7 @@ function popout(id) {
 
 function currentFromLocation() {
   const wanted = location.hash.slice(1) || params.get("view") || "home";
-  return SECTIONS.some((section) => section.id === wanted) ? wanted : "home";
+  return visibleSections().some((section) => section.id === wanted) ? wanted : "home";
 }
 
 // ----- status bar -----
@@ -176,7 +186,20 @@ function runnerChip(runner) {
   return chip(cls, parts.join(" · "), title);
 }
 
+function renderSessionControls() {
+  const phase = state.session;
+  const enabled = state.ui.features.sessionControls;
+  $("btn-pause").hidden = !state.ui.features.runnerPause;
+  $("btn-stop-all").hidden = !enabled;
+  $("btn-resume-all").hidden = !enabled;
+  $("btn-stop-all").disabled = state.sessionBusy || ![null, "stopping"].includes(phase);
+  $("btn-resume-all").disabled = state.sessionBusy || !["stopped", "resuming"].includes(phase);
+  $("session-state").textContent = state.sessionBusy ? t("session.working") :
+    (enabled && phase ? t(`session.${phase}`) : "");
+}
+
 function renderStatus() {
+  renderSessionControls();
   const data = state.status;
   if (!data || data.error) {
     const text = state.statusError || data?.error ? t("status.error") : t("status.loading");
@@ -201,13 +224,15 @@ function renderStatus() {
     pause.querySelector(".ico").replaceChildren(icon(allPaused ? "play" : "pause"));
   }
   $("btn-pause-text").textContent = t(allPaused ? "actions.resume" : "actions.pause");
-  pause.disabled = data.runners.length === 0;
+  pause.disabled = data.runners.length === 0 || state.sessionBusy || !!state.session;
   $("topbar").title = t("status.updated", { time: timeText(data.time) });
 }
 
 async function refreshStatus() {
   try {
-    state.status = await api("/api/status");
+    const [status, session] = await Promise.all([api("/api/status"), api("/api/session")]);
+    state.status = status;
+    state.session = session.phase;
     state.statusError = false;
   } catch (error) {
     state.statusError = true;
@@ -217,6 +242,22 @@ async function refreshStatus() {
   if ($("home-overview")) $("home-overview").replaceChildren(...overviewCards());
   updateParityStatus();
   updateMediaStatus();
+}
+
+async function changeSession(action) {
+  if (state.sessionBusy) return;
+  if (action === "stop-all" && !window.confirm(t("session.confirm"))) return;
+  state.sessionBusy = true;
+  renderStatus();
+  try {
+    await api(`/api/${action}`, { method: "POST", body: {} });
+    toast(t(action === "stop-all" ? "session.saved" : "session.restored"));
+  } catch (error) {
+    toast(t("actions.failed", { error: error.message }));
+  } finally {
+    state.sessionBusy = false;
+    await refreshStatus();
+  }
 }
 
 async function togglePause() {
@@ -258,26 +299,6 @@ function homeView() {
     el("div", { class: "cards", id: "home-overview" }, overviewCards()), homeActions()];
 }
 
-function settingsView() {
-  const ui = state.ui;
-  const select = (id, value, options, onchange) => el("select", { id, onchange },
-    options.map(([key, label]) => el("option", { value: key, selected: key === value }, label)));
-  const scale = el("input", { type: "range", id: "set-scale", min: "0.8", max: "1.6", step: "0.1", value: String(ui.scale),
-    onchange: (event) => saveUi({ scale: Number(event.target.value) }) });
-  return [
-    el("section", { class: "card stub" },
-      el("h2", { text: t("settings.interface") }),
-      el("div", { class: "form-row" }, el("label", { for: "set-lang", text: t("settings.language") }),
-        select("set-lang", ui.lang, [["en", "English"], ["ru", "Русский"]], (event) => saveUi({ lang: event.target.value }))),
-      el("div", { class: "form-row" }, el("label", { for: "set-theme", text: t("settings.theme") }),
-        select("set-theme", ui.theme, ["dark", "light", "system"].map((key) => [key, t(`settings.theme.${key}`)]),
-          (event) => saveUi({ theme: event.target.value }))),
-      el("div", { class: "form-row" }, el("label", { for: "set-scale", text: t("settings.scale") }), scale,
-        el("output", { for: "set-scale", text: `${Math.round(ui.scale * 100)}%` }))),
-    el("p", { class: "muted", text: t("stub.settings") }),
-  ];
-}
-
 function stubView(id) {
   return [el("section", { class: "card stub", "data-stub": id },
     el("h2", { text: t("stub.title") }), el("p", { class: "muted", text: t(`stub.${id}`) }))];
@@ -306,6 +327,7 @@ function renderAll() {
 function onRoute() {
   state.section = currentFromLocation();
   renderAll();
+  if (state.section === "settings") loadSettingsLibrary();
 }
 
 async function start() {
@@ -316,6 +338,8 @@ async function start() {
   await loadLanguage();
   matchMedia("(prefers-color-scheme: light)").addEventListener("change", applyTheme);
   $("btn-pause").addEventListener("click", togglePause);
+  $("btn-stop-all").addEventListener("click", () => changeSession("stop-all"));
+  $("btn-resume-all").addEventListener("click", () => changeSession("resume-all"));
   window.addEventListener("hashchange", onRoute);
   onRoute();
   await refreshStatus();

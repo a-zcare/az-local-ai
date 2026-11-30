@@ -11,6 +11,7 @@
 #   az-agents auth                      check sign-in status
 #   az-agents config                    показать настройки
 #   az-agents status [--json]           services, agents, runners and profile as JSON
+#   az-agents stop-all|resume-all       save or restore queues and local services
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
 #   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
 set -uo pipefail
@@ -243,11 +244,15 @@ cmd_reorg() {
 sub="${1:-help}"; shift || true
 raw_args=("$@")
 unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTHROPIC_BASE_URL DEEPSEEK_API_KEY CLAUDECODE
+if [[ "$sub" == stop-all || "$sub" == resume-all ]]; then
+  exec python3 "$CENTER_ROOT/agents/session.py" "$sub" "${raw_args[@]}"
+fi
 if [[ "$sub" == runner ]]; then
     case "${raw_args[0]:-}" in
       status) exec python3 "$RUNNER" --status ;;
       pause-one) exec python3 "$RUNNER" pause ;;
       resume-one) exec python3 "$RUNNER" resume ;;
+      stop-one) exec python3 "$CENTER_ROOT/agents/session.py" stop-runner ;;
       retry)
         if [[ "${#raw_args[@]}" != 2 ]]; then say "Usage: az-agents runner retry TASK"; exit 2; fi
         exec python3 "$RUNNER" retry "--task=${raw_args[1]}" ;;
