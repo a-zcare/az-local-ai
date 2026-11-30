@@ -12,6 +12,10 @@ updates:
         versions: [">=10,<11"]
       - dependency-name: "curated-tokenizers"
         versions: [">=2,<3"]
+      - dependency-name: "srsly"
+        versions: [">=3,<4"]
+      - dependency-name: "spacy-curated-transformers"
+        versions: [">=2,<3"]
     schedule:
       interval: "weekly"
   - package-ecosystem: "pip"
