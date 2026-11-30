@@ -23,8 +23,25 @@ $pythonw = Join-Path $AppRoot 'venv\Scripts\pythonw.exe'
 $shell = New-Object -ComObject WScript.Shell
 $links = @('Desktop', 'Programs') | ForEach-Object { Join-Path ([Environment]::GetFolderPath($_)) "$name.lnk" }
 function Test-Ours([string]$link) {
-    $target = $shell.CreateShortcut($link).TargetPath
-    return $target -and $target.StartsWith($AppRoot + '\', [StringComparison]::OrdinalIgnoreCase)
+    $item = $shell.CreateShortcut($link)
+    $target = $item.TargetPath
+    $app = Join-Path $AppRoot 'app.py'
+    return ($target -and $target.StartsWith($AppRoot + '\', [StringComparison]::OrdinalIgnoreCase)) -or
+        ($item.Arguments -and $item.Arguments.Contains($app))
+}
+# Window process without a console. The venv pythonw.exe of Python 3.13.0 re-launches the console
+# python.exe (fixed upstream in 3.13.1), so Windows opens a terminal and closing it closes the window.
+# The base interpreter's pythonw.exe is a true GUI program; app.py adds the venv site-packages itself.
+function Get-WindowPython {
+    $cfg = Join-Path $AppRoot 'venv\pyvenv.cfg'
+    if (Test-Path -LiteralPath $cfg) {
+        $home_ = (Get-Content -LiteralPath $cfg | Where-Object { $_ -match '^home\s*=' } | Select-Object -First 1) -replace '^home\s*=\s*', ''
+        if ($home_) {
+            $base = Join-Path $home_.Trim() 'pythonw.exe'
+            if (Test-Path -LiteralPath $base) { return $base }
+        }
+    }
+    return $pythonw
 }
 
 if ($Uninstall) {
@@ -79,7 +96,7 @@ if (-not $SkipShortcuts) {
     foreach ($link in $links) {
         [void][IO.Directory]::CreateDirectory((Split-Path -Parent $link))
         $item = $shell.CreateShortcut($link)
-        $item.TargetPath = $pythonw
+        $item.TargetPath = Get-WindowPython
         $item.Arguments = '"' + (Join-Path $AppRoot 'app.py') + '"'
         $item.WorkingDirectory = $AppRoot
         $item.Description = 'AZ AI Center web launcher (preview, next to the classic window)'

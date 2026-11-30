@@ -29,6 +29,28 @@ WINDOWS = os.name == "nt"
 NO_WINDOW = 0x08000000 if WINDOWS else 0  # CREATE_NO_WINDOW for wsl.exe
 
 
+def use_local_venv():
+    """Started by the base pythonw.exe (no console): load the libraries from ./venv."""
+    venv = HERE / "venv"
+    if sys.prefix != sys.base_prefix or not (venv / "pyvenv.cfg").is_file():
+        return
+    import site
+    for packages in (venv / "Lib" / "site-packages", *venv.glob("lib/python3*/site-packages")):
+        if packages.is_dir():
+            site.addsitedir(str(packages))
+
+
+def detach_console():
+    """If a console was attached anyway, release it so that closing it cannot close the window."""
+    if WINDOWS:
+        import ctypes
+        if ctypes.windll.kernel32.GetConsoleWindow():
+            ctypes.windll.kernel32.FreeConsole()
+
+
+use_local_venv()
+
+
 def settings():
     """launcher.json next to app.py on Windows: {distro, user, runtime}."""
     try:
@@ -176,6 +198,8 @@ def main():
     parser.add_argument("--browser", action="store_true", help="open in the browser instead of a window")
     parser.add_argument("--smoke", help="open, check the page, write JSON and exit")
     args = parser.parse_args()
+    if not args.smoke:
+        detach_console()
     try:
         base = ensure_server()
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
