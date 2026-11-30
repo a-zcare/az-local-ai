@@ -14,6 +14,7 @@
 #   az-agents stop-all|resume-all       save or restore queues and local services
 #   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
+#   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
 #   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
@@ -24,6 +25,15 @@
 #   az-agents executors list|set ID key=value      model registry, roles, priority
 #   az-agents inbox list|answer TASK yes|no        questions waiting for confirmation
 set -uo pipefail
+
+# Setup check is side-effect-free and does not load the runner configuration.
+if [[ "${1:-}" == setup ]]; then
+  PATH="$PATH:$HOME/.local/bin"; export PATH
+  unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTHROPIC_BASE_URL DEEPSEEK_API_KEY CLAUDECODE
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/setup_wizard.py" "${@:2}"
+fi
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/az-agents"
 CONF="$CONF_DIR/config"

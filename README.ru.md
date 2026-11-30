@@ -6,6 +6,10 @@
 
 ![Окно AZ AI Center 3.0 с кнопками сервисов, агентов и очереди в тестовой сессии](docs/az-ai-center-3.png)
 
+## Первая установка
+
+Откройте **AZ AI Center (new) → Установка**. Мастер покажет состояние компонентов и точные команды. Подтвердите установку или вход и выполните их в видимом терминале. После завершения нажмите **Проверить**. После перезагрузки Windows откройте раздел снова, чтобы увидеть следующий шаг. [Как открыть мастер](launcher/web/README.md#setup)
+
 ## Установка
 
 Нужны Windows 11, WSL2 с доступом к Windows PowerShell, Git, Python 3.10+ и tmux. Для установки WSL выполните `wsl --install` в Windows PowerShell. В Ubuntu или Debian установите зависимости командой `sudo apt update && sudo apt install -y git python3 tmux`. [Установка WSL](https://learn.microsoft.com/windows/wsl/install)

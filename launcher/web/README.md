@@ -298,3 +298,14 @@ surfaces, a violet accent, and semantic status colors. Keep text and controls
 on the same tokens in both themes. The launcher uses local SVG icons and
 native confirmation dialogs. The browser smoke command is
 `python tests/web_smoke.py --out DIR` with Playwright and Chromium installed.
+
+
+## Setup
+
+Open **AZ AI Center (new) → Setup** on Linux or Windows. The first available check or action is based on the current state of the machine. Review the exact command and confirm it to open a visible terminal. Use **Check** when the terminal finishes. Windows asks for a separate confirmation before requesting administrator access. Restart Windows if prompted, then reopen **Setup**.
+
+On a fresh Windows machine, prepare WSL before starting the WSL-hosted launcher. From the source checkout, run `powershell -File installer/bootstrap.ps1 -InstallWSL` in a visible Windows PowerShell terminal. It shows `wsl --install -d Ubuntu` and asks for confirmation. After a requested restart, rerun the same command. Once WSL 2 is ready, run `bash launcher/web/install.sh` from the checkout in Ubuntu to open the full checklist.
+
+The CLI returns JSON. `az-agents setup check` reads the current status. `az-agents setup install STEP` and `az-agents setup connect STEP` display the plan. From a visible terminal, repeat the command with `--confirm APPROVAL` using the approval value in the plan. For WSL, also pass `--admin-restart` to confirm elevation and a possible restart. The launcher uses its private copy of `az-agents`, which can also be called with `AZ_CENTER_ROOT` set to the source checkout.
+
+Linux uses the local package manager for system packages. The automated Docker and VS Code repository steps target Ubuntu and Debian. On other distributions, use the linked vendor instructions. Gemma 3 is optional. The wizard shows its full download estimate and the Ollama model store before confirmation. Account sign-in uses the provider's own CLI and existing account.

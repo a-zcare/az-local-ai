@@ -21,6 +21,7 @@ import json
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import signal
 import subprocess
@@ -44,6 +45,7 @@ CENTER_ROOT = WEB.parent.parent
 sys.path.insert(0, str(CENTER_ROOT / "agents"))
 import accounts
 import parity
+import setup_wizard
 import settings
 
 HOME = Path.home()
@@ -54,7 +56,7 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-21"
+VERSION = "0.1.0-22"
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -243,6 +245,13 @@ class Handler(BaseHTTPRequestHandler):
             self.server.status.stamp = 0.0
         return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, body)
 
+    def setup_command(self, *args):
+        try:
+            rc, out, _ = az_agents("setup", *args)
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, self.parse(out))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to check the setup state."})
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -280,6 +289,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path == "/api/setup/check":
+            if not settings.load_ui(UI_FILE)["sections"]["setup"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
+            return self.setup_command("check")
         if url.path in ("/api/models/list", "/api/models/job"):
             return self.models_command(url.path.rsplit("/", 1)[-1])
         if url.path == "/api/agents/status":
@@ -351,6 +364,29 @@ class Handler(BaseHTTPRequestHandler):
             if data.keys() != {"safe_local"} or type(data["safe_local"]) is not bool:
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": "Expected a local safety setting."})
             return self.agents_command("preferences", data, preferences_only=True)
+        if path in ("/api/setup/plan", "/api/setup/run") and self.command == "POST":
+            if not ui["sections"]["setup"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
+            step, action = data.get("step"), data.get("action")
+            if not isinstance(step, str) or step not in setup_wizard.SOURCES or action not in ("install", "connect"):
+                return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid setup action."})
+            if path == "/api/setup/plan":
+                if data.keys() != {"step", "action"}:
+                    return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid setup plan request."})
+                return self.setup_command(action, step)
+            approval, admin = data.get("approval"), data.get("admin")
+            if (data.keys() != {"step", "action", "approval", "admin"} or type(admin) is not bool
+                    or admin != (step == "wsl") or not isinstance(approval, str)
+                    or not re.fullmatch(r"[0-9a-f]{64}", approval)):
+                return self.send(HTTPStatus.BAD_REQUEST, {"error": "Confirm the setup plan first."})
+            args = [action, step, "--confirm", approval]
+            if admin:
+                args.append("--admin-restart")
+            try:
+                parity.desktop.launch([agent_cli("setup", *args)], str(HOME))
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to open a terminal."})
+            return self.send(HTTPStatus.OK, {"opened": True})
         if path.startswith("/api/models/") and self.command == "POST":
             action = path.rsplit("/", 1)[-1]
             if action in ("preview", "start", "default", "remove") and path == f"/api/models/{action}":

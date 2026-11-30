@@ -511,3 +511,31 @@ body.solo .sidebar { display: none; }
 .models-field[hidden] { display: none; }
 .models-field input, .models-field select { width: 100%; }
 .models-job progress { width: 100%; accent-color: var(--accent); }
+
+.setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .75rem 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.setup-row h3, .setup-status { margin: 0; }
+.setup-status small { display: block; color: var(--muted); }
+.setup-status[data-state="ok"] { color: var(--ok); }
+.setup-status[data-state="missing"] { color: var(--bad); }
+.setup-status[data-state="warning"] { color: var(--warn); }
+.setup-dialog { width: min(46rem, calc(100% - 2rem)); max-height: 85vh; margin: auto; }
+.setup-dialog:not([open]) { display: none; }
+.setup-dialog::backdrop { background: rgb(0 0 0 / .65); }
+.setup-commands {
+  padding: .75rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  max-height: 45vh;
+  overflow: auto;
+}
