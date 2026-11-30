@@ -28,6 +28,13 @@ win_installer() {
     powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(wslpath -w "$here/install-windows.ps1")" "$@"
 }
 
+# Keep the lock outside the runtime directory so uninstall can remove that directory
+# without racing another process waiting on the lock.
+umask 077
+mkdir -p "$(dirname -- "$data")"
+exec 8>"${data}.lock"
+flock -w 15 8 || { echo 'Another installation is running.'; exit 1; }
+
 if [[ "$mode" == uninstall ]]; then
     if [[ -f "$data/current/launcher/web/server.py" ]]; then python3 "$data/current/launcher/web/server.py" stop || true; fi
     (( is_wsl )) && win_installer -Uninstall
@@ -41,12 +48,8 @@ if [[ "$mode" == uninstall ]]; then
     exit 0
 fi
 
-umask 077
 mkdir -p "$data"
-exec 8>"$data/install.lock"
-flock -w 15 8 || { echo 'Another installation is running.'; exit 1; }
 runtime="$(mktemp -d "$data/runtime.XXXXXXXX")"
-touch "$runtime/.az-center-web-runtime"
 mkdir -p "$runtime/launcher"
 cp -a -- "$root/agents" "$runtime/"
 cp -a -- "$root/launcher/web" "$runtime/launcher/"
@@ -54,13 +57,11 @@ mkdir -p "$runtime/launcher/windows" "$runtime/workflows/comfyui/api"
 cp -- "$root/workflows/comfyui/api/fast.json" "$runtime/workflows/comfyui/api/"
 cp -a -- "$root/launcher/windows/az-agents.ico" "$runtime/launcher/windows/"
 find "$runtime" -name __pycache__ -prune -exec rm -rf {} +
+touch "$runtime/.az-center-web-runtime"
 ln -sfnT -- "$runtime" "$data/current.new"
 mv -fT -- "$data/current.new" "$data/current"
 # Restart a running server so it serves the new files.
 python3 "$runtime/launcher/web/server.py" stop >/dev/null 2>&1 || true
-# Keep the two newest runtimes for rollback.
-mapfile -t old < <(ls -1dt "$data"/runtime.* 2>/dev/null | tail -n +3)
-for dir in "${old[@]}"; do [[ -f "$dir/.az-center-web-runtime" ]] && rm -r -- "$dir"; done
 
 if (( is_wsl )); then
     win_installer -Distro "$WSL_DISTRO_NAME" -LinuxUser "$(id -un)" -Runtime "$data/current"

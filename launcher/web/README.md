@@ -270,6 +270,46 @@ runtime in `~/.local/share/az-ai-center/web/runtime.*`; to go back, point the `c
 it. The classic `%LOCALAPPDATA%\AZ AI Center`, `AZ AI Center.exe`, `launcher.ps1`, the
 **AZ AI Center** shortcut and `~/.local/bin/az-agents` are never changed by these scripts.
 
+## Updates
+
+Open **Updates** and click **Check for updates** to fetch the latest stable
+GitHub Release from `a-zcare/az-local-ai`. Opening the launcher or the section
+only reads the local version inventory. The section displays the installed
+version, latest release tag and release notes. A source-only release can supply
+notes. An update requires a matching web launcher ZIP and SHA-256 file.
+
+Use **Update** to download and verify the release. The updater tests the
+staged launcher and agents in a temporary profile before atomically switching
+`current`. On failure the previous installation stays active. To restore any
+retained installation, choose it under **Installed versions** and click
+**Roll back**. Quit the launcher from the tray and reopen it after either
+operation. On Linux and Windows/WSL the selected runtime contains both the
+application and bundled `az-agents`. User settings and queues stay in their
+original directories.
+
+The bundled CLI returns JSON for these operations. From an installed runtime:
+
+```bash
+web="${XDG_DATA_HOME:-$HOME/.local/share}/az-ai-center/web"
+export AZ_CENTER_ROOT="$web/current"
+bash "$AZ_CENTER_ROOT/agents/az-agents.sh" update list
+bash "$AZ_CENTER_ROOT/agents/az-agents.sh" update check
+bash "$AZ_CENTER_ROOT/agents/az-agents.sh" update apply v3.0.1
+bash "$AZ_CENTER_ROOT/agents/az-agents.sh" update rollback runtime.REPLACE_ME
+```
+
+Use the tag and runtime ID returned by the CLI. After a CLI switch, stop the old
+server with `python3 "$web/current/launcher/web/server.py" stop` and reopen
+the launcher. If the active version predates the **Updates** section, use the
+CLI from a retained version with update support or from a current checkout.
+For that invocation set `AZ_CENTER_ROOT` to its runtime or checkout directory.
+
+Release maintainers can build the two web update assets from an exact reviewed
+revision using `python3 release/package.py --web --revision REVISION --output dist/web`.
+Use the same stable release tag as `launcher/web/version.json` at that revision.
+Keep the generated ZIP and its `.sha256` file together. The updater checks
+the archive against this SHA-256 over HTTPS.
+
 ## Tests
 
 ```bash

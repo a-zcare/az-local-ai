@@ -2,7 +2,7 @@
 import json
 import re
 
-SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "settings")
+SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "updates", "settings")
 FEATURES = ("popouts", "runnerPause", "sessionControls")
 UI_DEFAULTS = {
     "lang": "en", "theme": "dark", "scale": 1.0,

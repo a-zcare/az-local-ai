@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added manual GitHub Release checks and release notes in **Updates** for the
+  web launcher. Checksummed update ZIPs are staged and tested before activation.
+  Rollback restores the selected app and bundled agents while preserving settings.
+
 - Added Models to the web launcher, with local Ollama inventory, disk and VRAM,
   download previews and progress, Hugging Face links, GGUF import, confirmed
   removal and a shared Qwen AUTO default.

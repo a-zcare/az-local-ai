@@ -14,6 +14,7 @@
 #   az-agents stop-all|resume-all       save or restore queues and local services
 #   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
+#   az-agents update list|check|apply TAG|rollback ID   web launcher updates (JSON)
 #   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
@@ -25,6 +26,12 @@
 #   az-agents executors list|set ID key=value      model registry, roles, priority
 #   az-agents inbox list|answer TASK yes|no        questions waiting for confirmation
 set -uo pipefail
+
+# Launcher updates use the separate web installation and do not load runner settings.
+if [[ "${1:-}" == update ]]; then
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/updates.py" "${@:2}"
+fi
 
 # Setup check is side-effect-free and does not load the runner configuration.
 if [[ "${1:-}" == setup ]]; then

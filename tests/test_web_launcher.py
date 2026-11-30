@@ -1,10 +1,13 @@
 """API tests for the web launcher (launcher/web/server.py) and its JSON status sources."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import re
 import secrets
+import shutil
 import shlex
 import stat
 import subprocess
@@ -12,13 +15,18 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
+import zipfile
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 STATIC = ROOT / "launcher/web/static"
+sys.path.insert(0, str(ROOT / "agents"))
+import updates
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -46,7 +54,7 @@ class WebLauncherApi(unittest.TestCase):
         (cls.runners[0] / "state/claude.reason").write_text("quota")
         (cls.runners[0] / "state/codex.available").write_text(str(int(time.time())))
         cls.env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(cls.config),
-                       XDG_STATE_HOME=str(base / "state"), RUNNER_HOME=str(cls.runners[0]),
+                       XDG_DATA_HOME=str(base / "data"), XDG_STATE_HOME=str(base / "state"), RUNNER_HOME=str(cls.runners[0]),
                        RUNNER_HOMES=":".join(map(str, cls.runners)), LOCAL_AI="off")
         models = ["llm-fixture", "embedding-fixture"]
 
@@ -267,6 +275,22 @@ esac""",
         finally:
             self.call("/api/ui", "PUT", {"sections": {"setup": True}}, headers)
 
+    def test_updates_require_explicit_authenticated_post(self):
+        route = "/api/updates/"
+        headers = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call(route + "list", auth=None)[0], 401)
+        self.assertEqual(json.loads(self.call(route + "list")[2])["status"], "no-runtime")
+        self.assertEqual(self.call(route + "check")[0], 404)
+        self.assertEqual(self.call(route + "check", "POST", {})[0], 401)
+        self.assertEqual(self.call(route + "apply", "POST", {"tag": "local/path"}, headers)[0], 400)
+        self.assertEqual(self.call(route + "rollback", "POST", {"runtime": "/tmp/"}, headers)[0], 400)
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"updates": False}}, headers)[0], 200)
+        try:
+            self.assertEqual(self.call(route + "list")[0], 403)
+            self.assertEqual(self.call(route + "check", "POST", {}, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"updates": True}}, headers)
+
     def test_models_routes_respect_interface_settings(self):
         route = "/api/models/"
         headers = {"X-AZ-UI": "1"}
@@ -471,7 +495,7 @@ class Translations(unittest.TestCase):
         used |= {f"nav.{name}" for name in sections}
         used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
                                                "execution", "unavailable")}
-        self.assertEqual(len(sections), 11)
+        self.assertEqual(len(sections), 12)
         self.assertLessEqual(used, set(en))
 
     def test_frontend_has_no_external_resources(self):
@@ -497,11 +521,11 @@ class SideBySideInstall(unittest.TestCase):
             script = ROOT / "launcher/web/install.sh"
             run = lambda *args: subprocess.run(["bash", script, *args], env=env, capture_output=True,
                                                text=True, timeout=60)
-            for _ in range(3):  # repeated installs keep two runtimes for rollback
+            for _ in range(3):  # repeated installs retain installed versions
                 result = run()
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             web = home / ".local/share/az-ai-center/web"
-            self.assertEqual(len(list(web.glob("runtime.*"))), 2)
+            self.assertEqual(len(list(web.glob("runtime.*"))), 3)
             current = (web / "current").resolve()
             for name in ("agents/az-agents.sh", "agents/status.py", "launcher/web/server.py",
                          "launcher/web/static/index.html"):
@@ -533,6 +557,155 @@ class SideBySideInstall(unittest.TestCase):
         if out.returncode:
             self.skipTest("origin/main unavailable")
         self.assertEqual(out.stdout.strip(), "")
+
+
+class WebUpdateTests(unittest.TestCase):
+    tag = "v3.0.10"
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        home = self.root / "home"
+        self.data = self.root / "data"
+        self.installation = updates.Installation(self.data / "az-ai-center/web")
+        self.env = dict(os.environ, HOME=str(home), XDG_DATA_HOME=str(self.data),
+                        XDG_CONFIG_HOME=str(self.root / "config"), XDG_STATE_HOME=str(self.root / "state"),
+                        AZ_CENTER_ROOT=str(ROOT), RUNNER_HOME=str(self.root / "queue"))
+        self.settings = Path(self.env["XDG_CONFIG_HOME"]) / "az-agents/ui.json"
+        self.settings.parent.mkdir(parents=True)
+        self.settings.write_bytes(b'{"lang":"ru","theme":"light"}\n')
+        self.queue = Path(self.env["RUNNER_HOME"])
+        self.queue.mkdir()
+        (self.queue / "sentinel").write_text("untouched")
+        self.previous = self.installation.root / "runtime.previous"
+        for directory in ("agents", "launcher/web"):
+            shutil.copytree(ROOT / directory, self.previous / directory, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.previous / updates.VERSION_FILE).unlink()
+        server = self.previous / "launcher/web/server.py"
+        server.write_text(server.read_text().replace("VERSION = updates.runtime_version(CENTER_ROOT)",
+                                                     'VERSION = "0.1.0-22"'))
+        (self.previous / updates.MARKER).touch()
+        self.installation.link.symlink_to(self.previous)
+        self.asset = updates.asset_name(self.tag)
+
+    def build_release(self, *overrides):
+        content = {}
+        for path in ROOT.glob("**/*"):
+            relative = PurePosixPath(path.relative_to(ROOT).as_posix())
+            if path.is_file() and updates.runtime_file(relative):
+                content[str(relative)] = path.read_bytes()
+        content[updates.VERSION_FILE] = json.dumps({"version": self.tag}).encode()
+        content["agents/README.md"] = b"updated agents"
+        content["launcher/web/README.md"] = b"updated launcher"
+        content.update(overrides)
+        archive = self.root / self.asset
+        with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            for name, data in content.items():
+                bundle.writestr(name, data)
+        return archive.read_bytes()
+
+    def fake_transport(self, data=b"", digest=None, names=None, tag=None):
+        notes = "Changes in this fixture"
+        tag = tag or self.tag
+        if names is None:
+            names = [self.asset, self.asset + ".sha256"]
+        metadata = {"tag_name": tag, "body": notes, "assets": [{"name": name} for name in names]}
+        checksum = (digest or hashlib.sha256(data).hexdigest()) + "  " + self.asset + "\n"
+        base = f"https://github.com/{updates.REPOSITORY}/releases/download/{tag}/{self.asset}"
+        replies = {updates.LATEST: json.dumps(metadata).encode(), base: data,
+                   base + ".sha256": checksum.encode()}
+
+        def open_fixture(request, timeout):
+            return BytesIO(replies[request.full_url])
+
+        return patch("updates.build_opener", side_effect=lambda *handlers: (
+            build_opener(*handlers) if isinstance(handlers[0], ProxyHandler) else
+            SimpleNamespace(open=open_fixture)))
+
+    def test_release_notes_and_numeric_comparison_offline(self):
+        with self.fake_transport():
+            result = updates.release_info("v3.0.9")
+            self.assertEqual(result, {"status": "available", "latest": self.tag, "installed": "v3.0.9",
+                                      "notes": "Changes in this fixture"})
+            self.assertEqual(updates.release_info(self.tag)["status"], "current")
+            self.assertEqual(updates.release_info("v3.1.0")["status"], "current")
+        with self.fake_transport(names=[]):
+            self.assertEqual(updates.release_info("0.1.0-22")["status"], "no-package")
+
+    def test_verified_update_and_rollback_preserve_app_and_settings(self):
+        original_agent = (self.previous / "agents/README.md").read_bytes()
+        original_web = (self.previous / "launcher/web/README.md").read_bytes()
+        with self.fake_transport(self.build_release()):
+            self.assertEqual(self.installation.apply(self.tag)["status"], "updated")
+        installed = self.installation.current()
+        self.assertEqual((installed / "agents/README.md").read_bytes(), b"updated agents")
+        self.assertEqual((installed / "launcher/web/README.md").read_bytes(), b"updated launcher")
+        cli = ["bash", str(ROOT / "agents/az-agents.sh"), "update"]
+        result = json.loads(subprocess.check_output(cli + ["list"], env=self.env))
+        self.assertEqual([entry["version"] for entry in result["versions"]], [self.tag, "0.1.0-22"])
+        result = json.loads(subprocess.check_output(cli + ["rollback", self.previous.name], env=self.env))
+        self.assertEqual(result["status"], "rolled-back")
+        self.assertEqual(self.installation.current(), self.previous)
+        self.assertEqual((self.previous / "agents/README.md").read_bytes(), original_agent)
+        self.assertEqual((self.previous / "launcher/web/README.md").read_bytes(), original_web)
+        self.assertEqual((installed / "agents/README.md").read_bytes(), b"updated agents")
+        self.assertEqual(self.settings.read_bytes(), b'{"lang":"ru","theme":"light"}\n')
+        self.assertEqual(list(self.queue.iterdir()), [self.queue / "sentinel"])
+        self.assertEqual((self.queue / "sentinel").read_text(), "untouched")
+
+    def test_web_rollback_exits_old_server_after_reply(self):
+        with self.fake_transport(self.build_release()):
+            self.installation.apply(self.tag)
+        server = self.installation.link / "launcher/web/server.py"
+        info = self.settings.parent / "ui-server.json"
+        with subprocess.Popen([sys.executable, server, "serve", "--port", "0"], env=self.env,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as process:
+            try:
+                for _ in range(100):
+                    if info.exists() or process.poll() is not None:
+                        break
+                    time.sleep(0.05)
+                port = json.loads(info.read_text())["port"]
+                token = (info.parent / "ui-token").read_text().strip()
+                request = Request(f"http://127.0.0.1:{port}/api/updates/rollback",
+                                  data=json.dumps({"runtime": self.previous.name}).encode(),
+                                  headers={"Authorization": f"Bearer {token}", "X-AZ-UI": "1"})
+                with OPENER.open(request, timeout=20) as response:
+                    self.assertEqual(json.load(response)["installed"], "0.1.0-22")
+                self.assertEqual(process.wait(timeout=10), 0)
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+        self.assertFalse(info.exists())
+        self.assertEqual(self.installation.current(), self.previous)
+        self.assertEqual(self.settings.read_bytes(), b'{"lang":"ru","theme":"light"}\n')
+
+    def test_failed_updates_leave_previous_version_active(self):
+        cases = (
+            ("checksum", (), "0" * 64),
+            ("archive", (("manifest.txt", b"unsupported"),), None),
+            ("version", ((updates.VERSION_FILE, b'{"version":"v3.0.2"}'),), None),
+            ("health", (("launcher/web/server.py", b"raise SystemExit(1)"),), None),
+        )
+        for error, changes, digest in cases:
+            with self.subTest(error=error), self.fake_transport(self.build_release(*changes), digest):
+                with self.assertRaisesRegex(updates.UpdateError, error):
+                    self.installation.apply(self.tag)
+                self.assertEqual(self.installation.current(), self.previous)
+                self.assertEqual(list(self.installation.root.glob("runtime.*")), [self.previous])
+        with self.fake_transport(self.build_release()), patch.object(
+                self.installation, "activate", side_effect=OSError("fixture failure")):
+            with self.assertRaises(OSError):
+                self.installation.apply(self.tag)
+            self.assertEqual(self.installation.current(), self.previous)
+            self.assertEqual(list(self.installation.root.glob("runtime.*")), [self.previous])
+
+    def test_update_lock_blocks_concurrent_changes(self):
+        with self.installation.transaction():
+            with self.assertRaisesRegex(updates.UpdateError, "busy"):
+                self.installation.apply(self.tag)
+
 
 
 if __name__ == "__main__":

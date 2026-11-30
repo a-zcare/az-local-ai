@@ -47,6 +47,7 @@ import accounts
 import parity
 import setup_wizard
 import settings
+import updates
 
 HOME = Path.home()
 CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
@@ -56,7 +57,7 @@ UI_FILE = CONFIG / "ui.json"
 ROLES_FILE = CONFIG / "roles.json"
 SESSION_FILE = CONFIG / "session.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-22"
+VERSION = updates.runtime_version(CENTER_ROOT)
 CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
@@ -252,6 +253,20 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, subprocess.SubprocessError):
             return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to check the setup state."})
 
+    def update_command(self, action, *args):
+        try:
+            rc, out, _ = az_agents("update", action, *args, timeout=300 if action == "apply" else 120)
+            result = self.parse(out)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "command"})
+        try:
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, result)
+        finally:
+            if rc == 0 and result.get("restart_required"):
+                # Deliver the result before stopping this instance. The next window
+                # opens through current and uses the selected runtime.
+                threading.Thread(target=self.server.shutdown, daemon=True).start()
+
     # ----- routing -----
     def do_HEAD(self):
         self.do_GET()
@@ -289,6 +304,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path == "/api/updates/list":
+            if not settings.load_ui(UI_FILE)["sections"]["updates"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            return self.update_command("list")
         if url.path == "/api/setup/check":
             if not settings.load_ui(UI_FILE)["sections"]["setup"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
@@ -364,6 +383,19 @@ class Handler(BaseHTTPRequestHandler):
             if data.keys() != {"safe_local"} or type(data["safe_local"]) is not bool:
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": "Expected a local safety setting."})
             return self.agents_command("preferences", data, preferences_only=True)
+        if self.command == "POST" and path in ("/api/updates/check", "/api/updates/apply", "/api/updates/rollback"):
+            if not ui["sections"]["updates"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            action = path.rsplit("/", 1)[1]
+            field = {"check": None, "apply": "tag", "rollback": "runtime"}[action]
+            if field is None and not data:
+                return self.update_command(action)
+            value = data.get(field)
+            if field is not None and set(data) == {field} and isinstance(value, str):
+                pattern = updates.VERSION if field == "tag" else updates.RUNTIME_ID
+                if pattern.fullmatch(value):
+                    return self.update_command(action, value)
+            return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
         if path in ("/api/setup/plan", "/api/setup/run") and self.command == "POST":
             if not ui["sections"]["setup"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
