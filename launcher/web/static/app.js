@@ -278,7 +278,8 @@ function runnerChip(runner) {
   if (runner.started_at) parts.push(elapsedText(runner.started_at));
   const holds = Object.entries(runner.holds || {}).map(([name, why]) => `${name}: ${why}`);
   const title = [parts.join(" · "), t("runner.queue", runner.counts), runner.project, ...holds].filter(Boolean).join("\n");
-  return chip(cls, parts[0], title);
+  const label = runner.agent && runner.task ? `${runner.task} · ${runner.agent}` : parts[0];
+  return chip(cls, label, title);
 }
 
 function renderSessionControls() {
