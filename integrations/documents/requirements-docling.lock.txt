@@ -54,7 +54,7 @@ nvidia-cuda-cccl==13.3.5.0.6
 nvidia-cuda-cupti==13.2.86
 nvidia-cuda-nvrtc==13.2.86
 nvidia-cuda-runtime==13.2.86
-nvidia-cudnn-cu13==9.26.0.51
+nvidia-cudnn-cu13==9.28.1.4
 nvidia-cufft==12.2.0.57
 nvidia-cufile==1.17.1.22
 nvidia-cusolver==12.2.0.11
