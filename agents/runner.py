@@ -453,6 +453,54 @@ def observe(agent, kind, retry, reset):
         recovery.unlink(missing_ok=True)
 
 
+def iso(timestamp):
+    return datetime.fromtimestamp(timestamp).astimezone().isoformat(timespec="seconds") if timestamp else None
+
+
+def snapshot():
+    """Machine-readable runner state for AZ AI Center (no side effects beyond the status lock probe)."""
+    raw = read(STATE / "current.json", "{}")
+    try:
+        current = json.loads(raw)
+    except ValueError:
+        current = {"status": "unknown"}
+    running = False
+    with (STATE / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            running = True
+    now = time.time()
+    agents = []
+    for agent in AGENTS:
+        until = number(STATE / f"{agent}.blocked")
+        if not agent_enabled(agent):
+            state = "off"
+        elif until > now:
+            state = read(STATE / f"{agent}.reason") or "quota"
+        elif current.get("status") == "running" and current.get("agent") == agent and running:
+            state = "running"
+        elif number(STATE / f"{agent}.available"):
+            state = "ok"
+        elif agent == "qwen":
+            state = "ok" if qwen_ready() else "unavailable"
+        else:
+            state = "unknown"
+        agents.append({
+            "id": agent, "enabled": agent_enabled(agent), "state": state,
+            "retry_at": iso(until) if until > now else None,
+            "reset_at": iso(number(STATE / f"{agent}.recovery")) if until > now else None,
+            "available_at": iso(number(STATE / f"{agent}.available")),
+        })
+    return {
+        "home": str(ROOT), "active": running, "paused": (STATE / "paused").exists(),
+        "current": current if running else {"status": "stopped", "last": current},
+        "queue": {folder: sorted(path.stem for path in (ROOT / folder).glob("*.md"))
+                  for folder in ("pending", "done", "failed")},
+        "agents": agents,
+    }
+
+
 def status():
     raw = read(STATE / "current.json", "{}")
     try:
@@ -489,6 +537,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--status", action="store_true")
+    parser.add_argument("--status-json", action="store_true")
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--task")
     parser.add_argument("--qwen-ready", action="store_true")
@@ -520,6 +569,9 @@ def main():
         return 0
     if args.status:
         status()
+        return 0
+    if args.status_json:
+        print(json.dumps(snapshot(), ensure_ascii=False))
         return 0
     if args.action in ("pause", "resume"):
         pause = STATE / "paused"

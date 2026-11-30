@@ -10,6 +10,9 @@
 #   az-agents stack help                optional local services
 #   az-agents auth                      check sign-in status
 #   az-agents config                    показать настройки
+#   az-agents status [--json]           services, agents, runners and profile as JSON
+#   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
+#   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
 set -uo pipefail
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/az-agents"
@@ -257,6 +260,17 @@ if [[ "$sub" == skills ]]; then
   exec python3 "$CENTER_ROOT/agents/skill_kit.py" "${raw_args[@]}"
 fi
 case $sub in
+  status) exec python3 "$CENTER_ROOT/agents/status.py" --json ;;
+  runner)
+    case "${POS[0]:-}" in pause|resume) ;; *) say "Usage: az-agents runner pause|resume"; exit 2 ;; esac
+    rc=0
+    while IFS= read -r home; do
+      [[ -n "$home" ]] || continue
+      RUNNER_HOME="$home" python3 "$RUNNER" "${POS[0]}" || rc=1
+      printf '%s: %s\n' "${home/#$HOME/\~}" "${POS[0]}d"
+    done < <(python3 "$CENTER_ROOT/agents/status.py" --runner-homes)
+    exit "$rc" ;;
+  ui) exec python3 "$CENTER_ROOT/launcher/web/server.py" "${POS[@]:-serve}" ;;
   auto)   project_lock "$DIR" && cmd_auto "$FULL" "$DIR" "$PROMPT" ;;
   run)    a="${POS[0]:-claude}"; agent_enabled "$a" || { echo "Agent disabled in AZ AI Center settings"; exit 1; }
           if [[ "$a" == qwen ]] && ! python3 "$RUNNER" --qwen-ready; then
@@ -278,5 +292,5 @@ case $sub in
   local)  cmd_local "${POS[0]:-status}" ;;
   reorg)  cmd_reorg "${POS[0]:-}" ;;
   config) cat "$CONF" ;;
-  *)      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
