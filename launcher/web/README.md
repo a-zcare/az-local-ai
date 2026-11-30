@@ -310,10 +310,54 @@ Use the same stable release tag as `launcher/web/version.json` at that revision.
 Keep the generated ZIP and its `.sha256` file together. The updater checks
 the archive against this SHA-256 over HTTPS.
 
+## Doctor
+
+**Doctor** runs read-only checks and lists each result with a plain explanation. The same
+logic is available as JSON from the CLI:
+
+```bash
+az-agents doctor check                    # all checks; --group NAME for one group
+az-agents doctor fix chmod-settings       # safe fix
+az-agents doctor fix start-runner:az-runner --confirmed   # risky fix, needs --confirmed
+az-agents doctor report                   # ZIP in ~/.local/state/az-agents/doctor-reports/
+```
+
+| Group | What is checked |
+| --- | --- |
+| System | WSL 2 and the distribution, free space on WSL/Linux and `C:`, RAM, NVIDIA VRAM |
+| Tools | `git`, `gh`, `python3`, `tmux` |
+| Sign-in | Claude, Codex and GitHub CLI |
+| Ollama | service running, at least one model |
+| Services | health of running stack services (a port that answers wrongly) |
+| Runner | running, a second process for the same queue, long or interrupted tasks, failed tasks, holds, log size |
+| Task files | unreadable files, missing `REPO`/`OUTPUT`/`VERIFY`, unknown `AGENT`, `REQUIRES` paths, unknown names, cycles |
+| Settings | `agents.json`, `ui.json`, `secrets.env`, `config` are `600` and the folder `700`; JSON readable |
+| Shortcuts | `AZ AI Center (new)` app folder, venv and Start menu entry (Windows) or `.desktop` file (Linux); classic EXE presence |
+| Version | installed version and retained versions (no network; use **Updates** to check releases) |
+| Agent Kit | sources present, licensed and pinned |
+
+Fixes:
+
+- **Run at once (safe):** settings permissions (`chmod 600`/`700`, never through links or
+  files of other users), start Ollama (`az-agents stack only-ollama`).
+- **Confirm first (shows the command):** start a stopped runner in tmux, stop a second
+  runner process for the same queue (`kill -TERM PID`; the process holding the queue lock is
+  kept), reinstall shortcuts (runs `install.sh` in a visible terminal).
+- Other problems open the section that fixes them.
+
+Every fix runs a fresh check first; a fix that is no longer needed returns `already-ok`
+and changes nothing. Doctor never changes the classic AZ AI Center.
+
+**Save report** writes `az-doctor-DATE.zip` (mode `600`) with the check results, versions,
+setting file modes, `ui.json`/`agents.json`, status, runner queue lists and the last lines
+of recent runner logs. `secrets.env` is never included. Known secret values, key and token
+formats, `KEY=`/`"token":` values, URL credentials and email addresses are masked.
+
 ## Tests
 
 ```bash
 python3 -m unittest discover -s tests -p 'test_web_launcher.py'          # API, token, 127.0.0.1, install/uninstall
+python3 -m unittest discover -s tests -p 'test_doctor.py'                # Doctor checks on fixtures, fixes, report masking
 python3 tests/web_smoke.py --out /tmp/az-web-smoke   # Playwright + Chromium (separate venv)
 ```
 

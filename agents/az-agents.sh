@@ -15,6 +15,7 @@
 #   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
 #   az-agents update list|check|apply TAG|rollback ID   web launcher updates (JSON)
+#   az-agents doctor check|fix FIX [--confirmed]|report   Doctor checks, fixes, support ZIP (JSON)
 #   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
@@ -31,6 +32,15 @@ set -uo pipefail
 if [[ "${1:-}" == update ]]; then
   center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
   exec python3 "$center_root/agents/updates.py" "${@:2}"
+fi
+
+# Doctor checks are read-only; fixes are looked up again before they run.
+if [[ "${1:-}" == doctor ]]; then
+  PATH="$PATH:$HOME/.local/bin"; export PATH
+  unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTHROPIC_BASE_URL DEEPSEEK_API_KEY CLAUDECODE
+  unset GH_TOKEN GITHUB_TOKEN GH_ENTERPRISE_TOKEN GITHUB_ENTERPRISE_TOKEN
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/doctor.py" "${@:2}"
 fi
 
 # Setup check is side-effect-free and does not load the runner configuration.

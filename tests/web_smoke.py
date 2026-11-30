@@ -25,10 +25,10 @@ os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, termin
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "updates", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "updates", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Updates", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Обновления", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Updates", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Обновления", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -163,7 +163,7 @@ def main():
             page = context.new_page()
             csp_errors = []
             def record_console(message):
-                expected = (message.location["url"].endswith("/api/updates/apply")
+                expected = (message.location["url"].endswith(("/api/updates/apply", "/api/doctor/fix"))
                             and "400" in message.text)
                 if message.type == "error" and not expected:
                     csp_errors.append(message.text)
@@ -326,6 +326,101 @@ def main():
             page.get_by_text("Version 0.1.0-22 is ready.", exact=False).wait_for()
             check("Rollback sends only the selected runtime and shows restart instructions",
                   update_calls[-1] == ("rollback", "POST", {"runtime": "runtime.old"}) and check_button.is_disabled())
+            doctor_calls = []
+            long_tasks = ", ".join(f"task-with-a-very-long-name-{index:02d}" for index in range(5))
+            doctor_rows = [
+                {"check": "system", "id": "disk-ok", "state": "ok", "vars": {"drive": "C:", "free_gb": 97.6, "total_gb": 929.2}, "fix": None},
+                {"check": "ollama", "id": "ollama-down", "state": "problem", "vars": {},
+                 "fix": {"id": "start-ollama", "kind": "auto", "command": "az-agents stack only-ollama"}},
+                {"check": "runner", "id": "runner-duplicate", "state": "problem", "vars": {"runner": "az-runner", "pid": 4242, "keep": 4141},
+                 "fix": {"id": "stop-runner:4242", "kind": "confirm", "command": "kill -TERM 4242"}},
+                {"check": "runner", "id": "runner-failed", "state": "warning", "vars": {"runner": "az-runner", "count": 5, "tasks": long_tasks},
+                 "fix": {"id": "open:runner", "kind": "open", "section": "runner"}},
+                {"check": "settings", "id": "settings-permissions", "state": "problem", "vars": {"files": "secrets.env"},
+                 "fix": {"id": "chmod-settings", "kind": "auto", "command": "chmod 600 /home/user/.config/az-agents/secrets.env"}},
+            ]
+            doctor_state = {"fixed": set()}
+
+            def doctor_fixture(route):
+                action = route.request.url.rsplit("/", 1)[1]
+                body = route.request.post_data_json if route.request.method == "POST" else None
+                doctor_calls.append((action, route.request.method, body))
+                if action == "check":
+                    rows = [row for row in doctor_rows if not row["fix"] or row["fix"]["id"] not in doctor_state["fixed"]]
+                    counts = {state: sum(row["state"] == state for row in rows) for state in ("problem", "warning", "info", "ok")}
+                    route.fulfill(json={"groups": [], "findings": rows, "counts": counts})
+                elif action == "fix":
+                    if body["fix"] in doctor_state["fixed"]:
+                        route.fulfill(json={"status": "already-ok", "fix": body["fix"]})
+                    elif body["fix"].startswith("stop-runner") and not body["confirmed"]:
+                        route.fulfill(status=400, json={"error": "confirm"})
+                    else:
+                        doctor_state["fixed"].add(body["fix"])
+                        route.fulfill(json={"status": "fixed", "fix": body["fix"]})
+                elif action == "report":
+                    route.fulfill(json={"path": "/home/user/.local/state/az-agents/doctor-reports/az-doctor-20261130-120000.zip",
+                                        "folder": "/home/user/.local/state/az-agents/doctor-reports", "files": 9, "bytes": 4096})
+                else:
+                    route.fulfill(json={"opened": True})
+
+            page.route("**/api/doctor/*", doctor_fixture)
+            page.locator(".nav-item[data-section='doctor'] .nav-link").click()
+            page.locator(".doctor-row[data-id='ollama-down']").wait_for()
+            check("Doctor opens with one read-only check", doctor_calls == [("check", "GET", None)])
+            check("Doctor summary counts problems and warnings",
+                  page.locator("#doctor-summary").inner_text() == "Problems: 3 · Warnings: 1 · OK: 1")
+            check("Doctor explains why each problem matters",
+                  "Local models, chat and Codex Qwen cannot answer" in
+                  page.locator(".doctor-row[data-id='ollama-down'] .doctor-why").inner_text() and
+                  page.locator(".doctor-row[data-id='disk-ok'] .doctor-why").count() == 0)
+            check("Doctor lists problems before passed checks in a group",
+                  page.locator(".doctor-group[data-group='runner'] .doctor-row").first.get_attribute("data-id") == "runner-duplicate")
+            section_box = page.locator("#section-body").bounding_box()
+            fitting = []
+            for item in page.locator("#section-body .card, #section-body .doctor-row, #section-body button").all():
+                if item.is_visible():
+                    box = item.bounding_box()
+                    fitting.append(box["x"] >= section_box["x"] - 0.5 and
+                                   box["x"] + box["width"] <= section_box["x"] + section_box["width"] + 1)
+            check("Doctor fits a narrow window with long task names", bool(fitting) and all(fitting) and
+                  page.locator("#section-body").evaluate("(el) => el.scrollWidth <= el.clientWidth + 1"))
+            page.locator(".doctor-group[data-group='runner']").screenshot(path=args.out / "doctor-fixture-narrow-runner.png")
+            page.locator(".doctor-row[data-id='ollama-down']").get_by_role("button", name="Fix", exact=True).click()
+            page.get_by_text("Fixed. Checks were run again.").wait_for()
+            check("Safe fix runs at once without confirmation",
+                  ("fix", "POST", {"fix": "start-ollama", "confirmed": False}) in doctor_calls and
+                  page.locator(".doctor-row[data-id='ollama-down']").count() == 0 and doctor_calls[-1][0] == "check")
+            page.locator(".doctor-row[data-id='runner-duplicate']").get_by_role("button", name="Fix…").click()
+            doctor_dialog = page.get_by_role("dialog", name="Confirm the fix")
+            doctor_dialog.wait_for()
+            check("Risky fix shows the exact command before it runs",
+                  doctor_dialog.locator("#doctor-command").inner_text() == "kill -TERM 4242" and
+                  not any(call[0] == "fix" and call[2]["fix"].startswith("stop-runner") for call in doctor_calls))
+            box = doctor_dialog.bounding_box()
+            check("Doctor confirmation fits the narrow window", box is not None and box["x"] >= 0 and box["x"] + box["width"] <= 480)
+            doctor_dialog.get_by_role("button", name="Cancel").click()
+            check("Cancelling a risky fix runs nothing",
+                  not doctor_dialog.is_visible() and not any(call[0] == "fix" and call[2]["fix"].startswith("stop-runner") for call in doctor_calls))
+            page.locator(".doctor-row[data-id='runner-duplicate']").get_by_role("button", name="Fix…").click()
+            doctor_dialog.get_by_role("button", name="Run fix").click()
+            page.get_by_text("Fixed. Checks were run again.").wait_for()
+            check("Confirmed risky fix sends confirmed=true",
+                  ("fix", "POST", {"fix": "stop-runner:4242", "confirmed": True}) in doctor_calls)
+            page.get_by_role("button", name="Save report").click()
+            page.get_by_text("Report saved without keys, tokens or email addresses", exact=False).wait_for()
+            check("Save report posts an empty request and offers the folder",
+                  ("report", "POST", {}) in doctor_calls and page.locator("#doctor-open-reports").is_visible())
+            page.locator(".doctor-row[data-id='runner-failed']").get_by_role("button", name="Open Task queues").click()
+            page.locator(".nav-item.active[data-section='runner']").wait_for()
+            check("Open button navigates to the section that fixes the problem", True)
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.locator(".nav-item[data-section='doctor'] .nav-link").click()
+            page.locator(".doctor-row[data-id='settings-permissions']").wait_for()
+            problems = page.locator("html").evaluate(LAYOUT_JS)
+            check("Doctor layout at 1280x800", not problems, "; ".join(problems[:5]))
+            page.screenshot(path=args.out / "doctor-fixture-1280x800.png")
+            page.locator("#doctor-groups").screenshot(path=args.out / "doctor-fixture-groups-1280.png")
+            page.unroute("**/api/doctor/*", doctor_fixture)
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 

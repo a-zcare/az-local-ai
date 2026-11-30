@@ -542,3 +542,12 @@ body.solo .sidebar { display: none; }
 
 #updates-notes { max-height: 20rem; }
 #updates-versions { max-width: 100%; }
+
+.doctor-summary { margin: 0 0 .25rem; font-weight: 600; }
+.doctor-summary[data-state="ok"], .doctor-title[data-state="ok"] { color: var(--ok); }
+.doctor-summary[data-state="warning"], .doctor-title[data-state="warning"] { color: var(--warn); }
+.doctor-summary[data-state="problem"], .doctor-title[data-state="problem"] { color: var(--bad); }
+.doctor-groups, #doctor-groups { display: grid; gap: 1rem; }
+.doctor-text { flex: 1 1 20rem; min-width: 0; }
+.doctor-title { margin: 0; font-size: 1rem; }
+.doctor-why { margin: .25rem 0 0; }

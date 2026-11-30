@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added **Doctor** to the web launcher and `az-agents doctor check|fix|report` (JSON).
+  It checks WSL, disks, RAM/VRAM, tools, sign-in, Ollama, services, runners, task
+  files, settings permissions, shortcuts, version and Agent Kit sources, explains each
+  problem and offers a fix. Safe fixes run at once, risky ones need confirmation and
+  show the command. Fixes are idempotent. Support reports mask keys, tokens and email.
+
 - Added manual GitHub Release checks and release notes in **Updates** for the
   web launcher. Checksummed update ZIPs are staged and tested before activation.
   Rollback restores the selected app and bundled agents while preserving settings.
