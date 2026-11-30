@@ -423,27 +423,102 @@ Add-Button "Queue and logs" 434 622 196 "#374151" {
     $menu.Show([Windows.Forms.Cursor]::Position)
 }
 
-Add-Button "AI Skills / Agent Kit" 20 742 300 "#374151" {
-    $dir = Convert-ToWslPath $agentDir.Text.Trim()
-    if (-not $dir) { $dir = '~' }
+function Read-Text([string]$title, [string]$prompt, [string]$default = '') {
+    $dlg = New-Object Windows.Forms.Form
+    $dlg.Text = $title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
+    $dlg.ClientSize = New-Object Drawing.Size(460, 120); $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $label = New-Object Windows.Forms.Label; $label.Text = $prompt; $label.SetBounds(12, 10, 436, 22); $dlg.Controls.Add($label)
+    $box = New-Object Windows.Forms.TextBox; $box.Text = $default; $box.SetBounds(12, 38, 436, 24); $dlg.Controls.Add($box)
+    $ok = New-Object Windows.Forms.Button; $ok.Text = 'OK'; $ok.DialogResult = 'OK'; $ok.SetBounds(292, 78, 75, 28); $dlg.Controls.Add($ok)
+    $cancel = New-Object Windows.Forms.Button; $cancel.Text = 'Cancel'; $cancel.DialogResult = 'Cancel'; $cancel.SetBounds(373, 78, 75, 28); $dlg.Controls.Add($cancel)
+    $dlg.AcceptButton = $ok; $dlg.CancelButton = $cancel
+    try { if ($dlg.ShowDialog() -eq 'OK') { return $box.Text.Trim() } else { return $null } } finally { $dlg.Dispose() }
+}
+function Get-SkillName([string]$value) {
+    $leaf = ($value.TrimEnd('/', '\') -split '[/:\\]')[-1]
+    $name = ($leaf.ToLower() -replace '\.git$', '' -replace '[^a-z0-9-]+', '-').Trim('-')
+    if ($name.Length -gt 64) { $name = $name.Substring(0, 64).Trim('-') }
+    $name
+}
+function Test-SkillName([string]$name) { $name -cmatch '^[a-z0-9][a-z0-9-]{0,63}$' }
+function Select-Folder([string]$description) {
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = $description
+    try { if ($dlg.ShowDialog() -eq 'OK') { return $dlg.SelectedPath } else { return $null } } finally { $dlg.Dispose() }
+}
+function Ask-Copy([string]$what) {
+    ([Windows.Forms.MessageBox]::Show("Copy $what into the Agent Kit store?`nYes = physical copy, No = link to the folder (changes are picked up live).",
+        'Copy or link', 'YesNoCancel', 'Question'))
+}
+# Пункты меню AI Skills / Agent Kit: заголовок -> команда WSL или scriptblock (диалог Windows)
+function Get-SkillMenu([string]$dir) {
     $kit = "$script:azAgents skills"
-    $menu = New-Object Windows.Forms.ContextMenuStrip
-    $commands = [ordered]@{
-        'Catalog and versions' = "$kit status"
-        'Install from local AI-TEACHER' = ($kit + ' install --source "$HOME/work/AI-TEACHER"')
-        'Update to local checkout HEAD' = "$kit update"
-        'Rollback' = "$kit rollback"
-        'Enable' = "$kit enable"
-        'Disable' = "$kit disable"
-        'License' = "$kit license"
-        'Remove' = "$kit remove"
+    $pick = 'echo; read -rp "Source name: " name && '
+    [ordered]@{
+        'Sources' = "$kit sources"
+        'Add source from folder...' = {
+            $kit = "$script:azAgents skills"
+            $folder = Select-Folder 'Folder with skills (.agents/skills or skills) and a LICENSE'
+            if (-not $folder) { return }
+            $name = Read-Text 'Add source' 'Source name (lowercase letters, digits, dashes):' (Get-SkillName $folder)
+            if (-not $name) { return }
+            if (-not (Test-SkillName $name)) { [void][Windows.Forms.MessageBox]::Show('Invalid source name.', 'Add source'); return }
+            $copy = Ask-Copy 'the folder'
+            if ($copy -eq 'Cancel') { return }
+            $flag = if ($copy -eq 'Yes') { ' --copy' } else { '' }
+            "$kit add-source --name $(Quote-Bash $name) --path $(Quote-Bash (Convert-ToWslPath $folder))$flag && $kit sources"
+        }
+        'Add source from Git URL...' = {
+            $kit = "$script:azAgents skills"
+            $url = Read-Text 'Add source' 'Git URL (https://... or git@host:owner/repo):'
+            if (-not $url) { return }
+            $ref = Read-Text 'Add source' 'Branch or tag to pin:' 'main'
+            if (-not $ref) { return }
+            $name = Read-Text 'Add source' 'Source name (lowercase letters, digits, dashes):' (Get-SkillName $url)
+            if (-not $name) { return }
+            if (-not (Test-SkillName $name)) { [void][Windows.Forms.MessageBox]::Show('Invalid source name.', 'Add source'); return }
+            "$kit add-source --name $(Quote-Bash $name) --git $(Quote-Bash $url) --ref $(Quote-Bash $ref) && $kit sources"
+        }
+        'Remove source...' = "$kit sources; $pick$kit remove-source --name `"`$name`""
+        'Update source...' = "$kit sources; $pick$kit update-source --name `"`$name`" && $kit sources"
+        'Rollback source...' = "$kit sources; $pick$kit rollback --name `"`$name`" && $kit sources"
+        'Enable source...' = "$kit sources; $pick$kit enable-source --name `"`$name`""
+        'Disable source...' = "$kit sources; $pick$kit disable-source --name `"`$name`""
+        'Add own skill...' = {
+            $kit = "$script:azAgents skills"
+            $folder = Select-Folder 'Folder with SKILL.md (and LICENSE)'
+            if (-not $folder) { return }
+            $name = Read-Text 'Add own skill' 'Skill name (must match name: in SKILL.md):' (Get-SkillName $folder)
+            if (-not $name) { return }
+            if (-not (Test-SkillName $name)) { [void][Windows.Forms.MessageBox]::Show('Invalid skill name.', 'Add own skill'); return }
+            $copy = Ask-Copy 'the skill folder'
+            if ($copy -eq 'Cancel') { return }
+            $flag = if ($copy -eq 'Yes') { ' --copy' } else { '' }
+            "$kit custom --skill $(Quote-Bash $name) --dir $(Quote-Bash (Convert-ToWslPath $folder))$flag"
+        }
+        'Remove own skill...' = ($kit + ' status | python3 -c "import json,sys; print(*json.load(sys.stdin)[''custom''], sep=chr(10))"; echo; read -rp "Own skill name: " name && ' + $kit + ' remove-custom --skill "$name"')
+        'Catalog and status' = "$kit status"
+        'Migrate to az-agent-kit (GitHub)' = "$kit migrate && $kit sources"
+        'Enable Agent Kit' = "$kit enable"
+        'Disable Agent Kit' = "$kit disable"
+        'License...' = "$kit sources; $pick$kit license --name `"`$name`""
         'Choose skill for project and provider' = ('read -rp "Provider: " provider && read -rp "Skill name or auto: " skill && ' + $kit + ' select --provider "$provider" --skill "$skill" --project ' + (Quote-Bash $dir))
         'Preview project instructions' = ('read -rp "Provider: " provider && ' + $kit + ' preview --provider "$provider" --project ' + (Quote-Bash $dir))
     }
-    foreach ($entry in $commands.GetEnumerator()) {
+}
+Add-Button "AI Skills / Agent Kit" 20 742 300 "#374151" {
+    $dir = Convert-ToWslPath $agentDir.Text.Trim()
+    if (-not $dir) { $dir = '~' }
+    $menu = New-Object Windows.Forms.ContextMenuStrip
+    foreach ($entry in (Get-SkillMenu $dir).GetEnumerator()) {
+        if ($entry.Key -eq 'Catalog and status') { [void]$menu.Items.Add((New-Object Windows.Forms.ToolStripSeparator)) }
         $item = $menu.Items.Add($entry.Key)
-        $item.Tag = @($entry.Key, $entry.Value + '; read -rp "Enter to close"')
-        $item.Add_Click({ param($sender,$eventArgs) Start-InWsl $sender.Tag[0] $sender.Tag[1] })
+        $item.Tag = @($entry.Key, $entry.Value)
+        $item.Add_Click({ param($sender,$eventArgs)
+            $command = $sender.Tag[1]
+            if ($command -is [scriptblock]) { $command = & $command }
+            if ($command) { Start-InWsl $sender.Tag[0] ($command + '; read -rp "Enter to close"') }
+        })
     }
     $menu.Show([Windows.Forms.Cursor]::Position)
 }
@@ -892,15 +967,21 @@ if ($SmokeTest) {
             $form.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
             $bmp.Save($env:AZ_SMOKE_SHOT, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
         }
-        $script:smokePassed = $hidden -and $form.Visible -and $pathsPassed -and $activePassed -and $waitingPassed -and $layoutPassed
+        $skillMenu = Get-SkillMenu '/home/example'
+        $skillsPassed = -not (@('Sources', 'Add source from folder...', 'Add source from Git URL...', 'Remove source...',
+            'Update source...', 'Add own skill...', 'Remove own skill...') | Where-Object { -not $skillMenu.Contains($_) }) -and
+            $skillMenu['Sources'] -match 'skills sources$' -and $skillMenu['Update source...'] -match 'update-source --name "\$name"' -and
+            (Get-SkillName 'https://github.com/a-zcare/Agent_Kit.git') -eq 'agent-kit' -and (Get-SkillName 'C:\Work\My Skills\') -eq 'my-skills' -and (Test-SkillName 'az-agent-kit') -and
+            -not (Test-SkillName "x'; rm") -and $skillMenu['Add own skill...'] -is [scriptblock]
+        $script:smokePassed = $hidden -and $form.Visible -and $pathsPassed -and $activePassed -and $waitingPassed -and $layoutPassed -and $skillsPassed
         $form.Close()
     })
     $smoke.Start()
 } else { $tray.Visible = $true }
 [void]$form.ShowDialog()
 if ($SmokeTest) {
-    if (-not $script:smokePassed) { throw 'Smoke test failed (window, lamps or layout overlap)' }
-    'Window opened, minimized, restored and closed. Windows/WSL path conversion, agent states and button layout passed.' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
+    if (-not $script:smokePassed) { throw 'Smoke test failed (window, lamps, layout overlap or skill menu)' }
+    'Window opened, minimized, restored and closed. Windows/WSL path conversion, agent states, button layout and Agent Kit menu passed.' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
 }
 $tray.Dispose()
 $trayMenu.Dispose()
