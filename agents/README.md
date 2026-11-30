@@ -76,23 +76,79 @@ from an already present output file.
 
 ### AI Skills / Agent Kit
 
-Register a reviewed revision in the separate local AI-TEACHER checkout
-and choose skills independently for each provider and project.
+Agent Kit combines skills from several sources (skill sets) plus your own
+skills, and lets you choose skills independently for each provider and project.
 
 ```bash
-az-agents skills install --source ~/work/AI-TEACHER --revision HEAD
-az-agents skills license
-az-agents skills preview --provider codex --skill az-delivery
-az-agents skills select --provider codex --project /path/to/project --skill az-delivery
-az-agents skills enable
+az-agents skills sources                      # name, type, enabled, license, skills, revision, location
+az-agents skills add-source --name az-agent-kit --git https://github.com/a-zcare/az-agent-kit --ref main
+az-agents skills add-source --name team --path ~/work/team-skills          # link, read live
+az-agents skills add-source --name snapshot --path ~/work/team-skills --copy
+az-agents skills update-source --name az-agent-kit    # fetch, verify, pin the new commit
+az-agents skills rollback --name az-agent-kit         # back to the previous pin
+az-agents skills disable-source --name team           # or enable-source
+az-agents skills remove-source --name snapshot
+az-agents skills license --name az-agent-kit
+az-agents skills enable                               # global switch; disable stops prompt injection
 ```
 
-`status` lists the installed revisions, catalog and supported adapters.
-Use `update` after reviewing the revision in the checkout and `rollback` to
-restore the previous pin. `disable` stops prompt injection. `remove` unregisters
-the upstream catalog while preserving the checkout and local selections.
-`custom --skill name --file /path/to/SKILL.md --license-file /path/to/LICENSE`
-registers a personal skill. Review the text and license before selecting a skill.
+#### Sources
+
+- **Git** sources are fetched into a private bare clone in
+  `~/.local/share/az-agents/kits/<name>` and pinned to a commit. Nothing is
+  checked out or executed: no installers, hooks, submodules, LFS filters or
+  scripts of the source run. `update-source` fetches the ref, checks that the new
+  commit still has skills and a root `LICENSE`, and only then pins it; otherwise
+  the previous pin stays. `rollback --name N` returns to the previous pin.
+- **Local** sources link to a folder without copying and are read live.
+  `--copy` stores a snapshot in `kits/<name>/<digest>`; `update-source` takes a
+  new snapshot and `rollback` returns to the previous one. Removing a linked
+  source never touches the folder; removing a git or copied source deletes only
+  its directory under `kits/`.
+- A source provides `.agents/skills/<name>/SKILL.md` (or `skills/<name>/SKILL.md`)
+  and a `LICENSE` (`LICENSE.md`, `LICENSE.txt`) in its root. A source without a
+  license is added **disabled** with a warning and cannot be enabled until a
+  license appears and `update-source` sees it.
+- **Priority** for equal names: own skills, then sources from top to bottom of
+  `sources`. `status` shows for every skill the source and revision that wins
+  and the shadowed ones; `preview` headings carry the source, e.g.
+  `## az-delivery (az-agent-kit@d93f8dc)`.
+
+#### Own skills
+
+```bash
+az-agents skills custom --skill my-skill --dir ~/skills/my-skill            # folder with SKILL.md (+ LICENSE)
+az-agents skills custom --skill my-skill --file ~/SKILL.md --license-file ~/LICENSE --copy
+az-agents skills remove-custom --skill my-skill
+```
+
+Without `--copy` the files are linked; with `--copy` they are copied to
+`~/.local/share/az-agents/custom/<name>` (removed again by `remove-custom`).
+The `name:` in the SKILL.md front matter must match `--skill`.
+
+#### Migration from the AI-TEACHER checkout
+
+Older installs pinned revisions of `~/work/AI-TEACHER`; they appear as the
+legacy source `az-agent-kit`. `az-agents skills migrate` replaces it with the
+git source `https://github.com/a-zcare/az-agent-kit` (`main`, pinned to the
+current commit) and keeps all project selections. The legacy `versions` key in
+`skills.json` mirrors the first enabled git source for older readers.
+
+In the Windows window, **AI Skills / Agent Kit** offers Sources, Add source from
+folder… (folder picker, converted to a WSL path, link or copy), Add source from
+Git URL…, Remove/Update/Rollback/Enable/Disable source…, Add own skill… and
+Remove own skill….
+
+#### Selecting skills
+
+```bash
+az-agents skills preview --provider codex --skill az-delivery
+az-agents skills select --provider codex --project /path/to/project --skill az-delivery
+```
+
+`remove` unregisters all sources (linked folders are kept) while preserving
+local selections; a selected skill that becomes unavailable is skipped with a
+warning. Review the text and license before selecting a skill.
 Selection with `--skill auto` uses the task's `CATEGORY` for architecture,
 development, testing and documentation. Use repeated `--skill` flags for an
 explicit set. Claude, Codex GPT and Codex Qwen receive project instructions only
@@ -106,9 +162,9 @@ unmodified generated rules. Continue rule updates apply the next time you open a
 project through the launcher. Future provider names can register a supported
 adapter via `select --provider <name> --adapter <format>`.
 
-Only regular, committed `.agents/skills/*/SKILL.md` files enter the upstream
-catalog. The kit reads their text and root license without loading upstream
-installers, Git submodules or vendor tools. Compatibility means the adapter can
+Only regular `SKILL.md` files enter the catalog (committed blobs for git
+sources; no symbolic links for folders). The kit reads their text and root
+license without loading source installers, Git submodules or vendor tools. Compatibility means the adapter can
 render the selected instruction format. Individually review any optional tools a
 skill references, and confirm publisher terms before redistribution.
 

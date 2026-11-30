@@ -29,7 +29,8 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 LIMIT = re.compile(
     r"^(?:error:\s*)?(?:you(?:['’]ve| have) hit your\b.*\blimit\b"
     r"|(?:claude ai )?usage limit (?:has been )?reached\b|rate limit reached\b"
-    r"|(?:insufficient quota|quota exceeded|too many requests)\b)"
+    r"|(?:insufficient quota|quota exceeded|too many requests)\b"
+    r"|(?:error:\s*)?your workspace is out of credits\b)"
     r"|\b(?:http(?: error)?|status(?: code)?|unexpected status)\s*[:=]?\s*429\b"
     r"|^(?:api )?error:\s*429\b|[\"'](?:rate_limit_error|usage_limit_reached|insufficient_quota)[\"']", re.I
 )
@@ -129,17 +130,28 @@ def qwen_ready():
         return False
 
 
-def command(agent, full):
+def command(agent, full, config=None):
+    config = config or {}
     override = os.getenv(f"{agent.upper()}_CMD")
     if override:
         return shlex.split(override)
     if agent == "claude":
-        return ["claude", "-p", "--max-turns", "40"] + (
+        # Per-task MAX_TURNS / CLAUDE_MODEL headers override local defaults. A higher turn
+        # budget avoids restarts that re-read the whole task context and waste quota.
+        turns = config.get("MAX_TURNS") or local_config("CLAUDE_MAX_TURNS", "120")
+        if not str(turns).isdigit() or not 1 <= int(turns) <= 500:
+            raise ValueError("MAX_TURNS must be an integer between 1 and 500")
+        model_name = config.get("CLAUDE_MODEL") or local_config("CLAUDE_MODEL", "")
+        argv = ["claude", "-p", "--max-turns", str(turns)]
+        if model_name:
+            argv += ["--model", model_name]
+        return argv + (
             ["--dangerously-skip-permissions"] if full else ["--permission-mode", "acceptEdits"]
         )
     flags = ["--dangerously-bypass-approvals-and-sandbox"] if full else ["--sandbox", "workspace-write"]
     if agent == "codex":
-        return ["codex", "exec"] + flags
+        model_name = config.get("CODEX_MODEL") or local_config("CODEX_MODEL", "")
+        return ["codex", "exec"] + (["-m", model_name] if model_name else []) + flags
     profile = os.path.expanduser(os.path.expandvars(local_config("QWEN_CODEX_HOME", "$HOME/.codex-qwen")))
     return ["env", f"CODEX_HOME={profile}", "codex", "exec", "--oss",
             "--local-provider", "ollama", "-m", model(), "--sandbox", "workspace-write"]
@@ -303,7 +315,7 @@ def attempt_locked(path, full, lock_fd, project_fd):
             continue
         if number(STATE / f"{name}.{candidate}.retry") > now:
             continue
-        argv = [str(script)] if deterministic else command(candidate, full)
+        argv = [str(script)] if deterministic else command(candidate, full, config)
         if candidate == "qwen" and not os.getenv("QWEN_CMD"):
             if not shutil.which("codex"):
                 continue
