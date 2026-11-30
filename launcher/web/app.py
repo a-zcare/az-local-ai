@@ -236,24 +236,26 @@ def run_window(base, view, smoke):
             GLib.idle_add(create_tray)
         if not smoke:
             return
+        # WebKitGTK enforces the page's CSP against evaluate_js's eval wrapper.
+        evaluate = window.evaluate_js if WINDOWS else window.run_js
         result = {"ok": False}
         for _ in range(100):
             try:
                 result = {
-                    "ok": window.evaluate_js("document.body.dataset.section || ''") in ("home", view),
-                    "title": window.evaluate_js("document.title"),
-                    "nav": window.evaluate_js("document.querySelectorAll('.nav-item').length"),
-                    "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
-                    "updates": window.evaluate_js("!!document.querySelector('#updates-installed')?.textContent"),
-                    "doctor": window.evaluate_js("!!document.querySelector('#doctor-groups .doctor-row')"),
-                    "schedule": window.evaluate_js("!!document.querySelector('#schedule-add:enabled')"),
-                    "profiles": window.evaluate_js("!!document.querySelector('#profiles-enabled:enabled')"),
-                    "backups": window.evaluate_js("!!document.querySelector('#backup-save:enabled')"),
-                    "setup": window.evaluate_js("!!document.querySelector('#setup-list .setup-row')"),
-                    "models": window.evaluate_js("!!document.querySelector('#models-source')"),
-                    "model_picker": window.evaluate_js("typeof window.pywebview?.api?.choose_gguf === 'function'"),
+                    "ok": evaluate("document.body.dataset.section || ''") in ("home", view),
+                    "title": evaluate("document.title"),
+                    "nav": evaluate("document.querySelectorAll('.nav-item').length"),
+                    "agents": evaluate("document.querySelectorAll('#agents-chips .chip').length"),
+                    "updates": evaluate("!!document.querySelector('#updates-installed')?.textContent"),
+                    "doctor": evaluate("!!document.querySelector('#doctor-groups .doctor-row')"),
+                    "schedule": evaluate("!!document.querySelector('#schedule-add:enabled')"),
+                    "profiles": evaluate("!!document.querySelector('#profiles-enabled:enabled')"),
+                    "backups": evaluate("!!document.querySelector('#backup-save:enabled')"),
+                    "setup": evaluate("!!document.querySelector('#setup-list .setup-row')"),
+                    "models": evaluate("!!document.querySelector('#models-source')"),
+                    "model_picker": evaluate("typeof window.pywebview?.api?.choose_gguf === 'function'"),
                     "url_has_token": "token=" in (window.get_current_url() or ""),
-                    "gui": getattr(webview, "renderer", None) or os.environ.get("PYWEBVIEW_GUI", ""),
+                    "gui": window.gui.renderer,
                 }
                 view_ready = {"models": result["models"] and result["model_picker"], "setup": result["setup"],
                               "updates": result["updates"], "doctor": result["doctor"], "backups": result["backups"],
