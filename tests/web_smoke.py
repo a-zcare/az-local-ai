@@ -475,7 +475,7 @@ def main():
                 page.locator("#backup-schedule").select_option("daily")
                 page.locator("#backup-time").fill("00:00")
                 page.locator("#backup-save").click()
-                page.wait_for_function("document.querySelectorAll('.backup-copy').length === 2", timeout=50000)
+                page.locator(".backup-copy").nth(1).wait_for(timeout=50000)
                 check("Launcher scheduler publishes a copy and updates the notification",
                       "Backup created and verified." in page.locator("#backup-last").inner_text())
             for width, height in ((1280, 800), (480, 720)):

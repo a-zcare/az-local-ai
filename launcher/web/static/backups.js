@@ -86,8 +86,10 @@ function backupsView() {
   }
 
   function renderCopy(copy) {
-    const size = new Intl.NumberFormat(state.ui.lang, { style: "unit", unit: "megabyte", maximumFractionDigits: 2 })
-      .format(copy.size / 1e6);
+    const units = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte"];
+    const order = copy.size > 0 ? Math.min(units.length - 1, Math.floor(Math.log10(copy.size) / 3)) : 0;
+    const size = new Intl.NumberFormat(state.ui.lang, { style: "unit", unit: units[order], maximumFractionDigits: 2 })
+      .format(copy.size / 1000 ** order);
     const path = el("input", { type: "text", required: true });
     const restore = el("form", { class: "parity-actions", onsubmit(event) {
       event.preventDefault();
