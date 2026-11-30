@@ -56,8 +56,14 @@ function optionList(entries, value, attrs = {}) {
     el("option", { value: key, selected: key === value }, label)));
 }
 
-function inputField(key, node) {
-  return el("label", { class: "parity-field" }, el("span", { text: p(key) }), node);
+function inputField(key, node, help) {
+  const label = el("label", { class: "parity-field" }, el("span", { text: p(key) }), node);
+  if (help) {
+    const id = `${node.id}-help`;
+    node.setAttribute("aria-describedby", id);
+    label.append(el("small", { class: "help", id, "aria-hidden": "true", text: help }));
+  }
+  return label;
 }
 
 function reportBox() {
@@ -91,7 +97,10 @@ async function perform(group, action, body = {}, button, callback) {
   const box = $("parity-result");
   if (box.getAttribute("aria-busy") === "true") return;
   box.setAttribute("aria-busy", "true");
-  if (button) button.disabled = true;
+  if (button) {
+    button.disabled = true;
+    button.setAttribute("aria-busy", "true");
+  }
   showReport(box, p("working"));
   try {
     const result = await api(`/api/parity/${group}`, { method: "POST", body: { action, ...body } });
@@ -103,7 +112,10 @@ async function perform(group, action, body = {}, button, callback) {
     showReport(box, p("failed"), error.message, true);
     if (box.isConnected) box.scrollIntoView({ block: "nearest" });
   } finally {
-    if (button) button.disabled = false;
+    if (button) {
+      button.disabled = false;
+      button.removeAttribute("aria-busy");
+    }
     box.setAttribute("aria-busy", "false");
     await refreshStatus();
   }
@@ -113,7 +125,7 @@ function stackButton(action, app) {
   return actionButton(action, async (event) => {
     const box = $("parity-result");
     if (box.getAttribute("aria-busy") === "true") return;
-    if (action === "stop" && !window.confirm(p(`${action}Confirm`))) return;
+    if (["stop", "restart"].includes(action) && !window.confirm(p(`${action}Confirm`))) return;
     // Cookies are scoped to host, not port. Use the other loopback hostname
     // so the launcher cookie is not sent to a service in the new window.
     const serviceHost = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
@@ -130,12 +142,12 @@ function stackButton(action, app) {
           opened = true;
         }
         box.querySelector("#parity-extra").append(el("a", {
-          href: url, rel: "noopener noreferrer", target: "_blank", text: p("openApp"),
+          href: url, rel: "noopener noreferrer", target: "_blank", class: "btn", text: p("openApp"),
         }));
       }
     });
     if (popup && !opened) popup.close();
-  }, { "data-action": action });
+  }, { "data-action": action, class: `btn${["stop", "restart"].includes(action) ? " danger" : action === "start" ? " primary" : ""}` });
 }
 
 function homeActions() {
@@ -150,16 +162,37 @@ function homeActions() {
 }
 
 function servicesView() {
-  const chips = el("ul", { id: "parity-service-status" });
+  const table = el("table", { class: "status-table", "aria-label": t("status.services") },
+    el("thead", {}, el("tr", {}, ["service", "state", "port"].map((column) =>
+      el("th", { scope: "col", text: t(`layout.${column}`) })))),
+    el("tbody", { id: "parity-service-status" }, servicePlaceholder("status.loading")));
   return [
     el("div", { class: "parity-grid" },
-      card("stack", actions(...stackButtons.map((action) => stackButton(action))), chips),
+      card("stack", actions(...stackButtons.slice(0, 3).map((action) => stackButton(action))), table,
+        dangerZone(...stackButtons.slice(3).map((action) => stackButton(action)))),
       card("applications", actions(
         ...localApps.map((app) => stackButton(app[1], app)),
         ...["aider", "continue"].map((action) =>
           actionButton(action, (event) => launchAgent(action, defaultProject(), event.currentTarget)))))),
     reportBox(),
   ];
+}
+
+function dangerZone(...controls) {
+  return el("div", { class: "danger-zone" },
+    el("p", { text: t("layout.interrupt") }), actions(...controls));
+}
+
+function servicePlaceholder(key) {
+  return el("tr", {}, el("td", { colspan: 3, class: "muted", text: t(key) }));
+}
+
+function checkWithHelp(input, label, help) {
+  const hint = `${input.id}-help`;
+  input.setAttribute("aria-describedby", hint);
+  return el("div", {},
+    el("label", { class: "parity-check" }, input, el("span", { text: label })),
+    el("p", { id: hint, class: "help", text: help }));
 }
 
 function defaultProject() {
@@ -184,8 +217,8 @@ function agentSettings() {
   const form = el("div", { class: "parity-fields" });
   for (const [key, value] of Object.entries(state.parity.settings)) {
     const input = key === "AGENT_ORDER" ? el("input", { type: "text", value }) :
-      optionList([["on", p("on")], ["off", p("off")]], value);
-    form.append(el("div", { class: "parity-setting" }, inputField(key, input),
+      optionList([["on", p("on")], ["off", p("off")]], value, { id: `agent-setting-${key}` });
+    form.append(el("div", { class: "parity-setting" }, inputField(key, input, key === "AGENT_ORDER" ? null : t(`layout.help.${key}`)),
       actionButton("save", (event) => perform("agent", "setting", { key, value: input.value }, event.currentTarget,
         () => { state.parity.settings[key] = input.value; }))));
   }
@@ -203,17 +236,19 @@ function agentsView() {
   };
   return [
     el("div", { class: "parity-grid" },
-      card("launch", projectEditor(), actions(
-        el("label", { class: "parity-check" }, full, p("full")),
-        el("label", { class: "parity-check" }, local, p("allowQwen"))),
+      card("launch", projectEditor(),
+        el("div", { class: "agent-options" },
+          checkWithHelp(full, p("full"), t("layout.fullHelp")),
+          checkWithHelp(local, p("allowQwen"), t("layout.qwenHelp"))),
       actions(...["auto", "claude", "codex", "qwen"].map((name) =>
-        actionButton(name, (event) => start(name, event), { "data-action": name })))),
+        actionButton(name, (event) => start(name, event), { "data-action": name, class: name === "auto" ? "btn primary" : "btn" })))),
       card("agentSettings", agentSettings(),
         actionButton("localAI", (event) => {
           const value = state.status?.local_ai === "on" ? "off" : "on";
           if (value === "off" && !window.confirm(p("localConfirm"))) return;
           return perform("agent", "local", { value }, event.currentTarget);
-        }, { id: "parity-local-toggle" })),
+        }, { id: "parity-local-toggle", "aria-describedby": "local-toggle-help", title: t("layout.localHelp") }),
+        el("p", { id: "local-toggle-help", class: "help", text: t("layout.localHelp") })),
       state.parity.windows ? card("signInStartup",
         actions(...["status", "on", "off"].map((option) =>
           actionButton({ status: "check", on: "enableStartup", off: "disableStartup" }[option], (event) =>
@@ -243,12 +278,13 @@ function runnerView() {
           el("dd", { text: result.queue[kind].join(", ") || "—" }),
         ])));
     });
-  }, { "data-runner-action": action });
+  }, { "data-runner-action": action, class: action === "stop" ? "btn danger" : "btn" });
   return [
     card("queueLogs", inputField("runner.choose", runner),
       el("p", { id: "parity-runner-state", class: "muted" }),
-      actions(...["start", "details", "stop", "pause", "resume", "detach", "open-pending", "open-logs"].map(runnerButton)),
-      el("div", { class: "parity-setting" }, inputField("runner.failed", task), failed, runnerButton("retry"))),
+      actions(...["start", "details", "pause", "resume", "detach", "open-pending", "open-logs"].map(runnerButton)),
+      el("div", { class: "parity-setting" }, inputField("runner.failed", task), failed, runnerButton("retry")),
+      dangerZone(runnerButton("stop"))),
     reportBox(),
   ];
 }
@@ -264,7 +300,7 @@ function skillForm(entries) {
   const fields = el("div", { class: "parity-fields" });
   const redraw = () => fields.replaceChildren(...(skillFields[choice.value] || []).map((name) => {
     if (name === "copy") return el("label", { class: "parity-check" },
-      el("input", { name, type: "checkbox" }), p("skills.copy"));
+      el("input", { name, type: "checkbox", title: t("layout.copyHelp") }), p("skills.copy"));
     if (name === "provider") return inputField(`skills.${name}`,
       optionList([["codex", "Codex"], ["claude", "Claude"], ["qwen", "Qwen"], ["aider", "Aider"],
         ["continue", "Continue"], ["ollama", "Ollama"]], "codex", { name }));
@@ -283,8 +319,12 @@ function skillForm(entries) {
       })) : null;
     return el("div", { class: "parity-setting" }, inputField(`skills.${name}`, input), picker);
   }));
-  choice.addEventListener("change", redraw);
+  choice.addEventListener("change", () => {
+    redraw();
+    submit.classList.toggle("danger", ["remove-source", "remove-custom"].includes(choice.value));
+  });
   redraw();
+  const submit = el("button", { class: "btn", type: "submit", text: p("run") });
   return el("form", { class: "parity-fields", onsubmit: (event) => {
     event.preventDefault();
     const body = Object.fromEntries(new FormData(event.currentTarget));
@@ -292,8 +332,7 @@ function skillForm(entries) {
     if (["select", "preview"].includes(choice.value)) body.project = defaultProject();
     if (["remove-source", "remove-custom"].includes(choice.value) && !window.confirm(p("skills.removeConfirm"))) return;
     perform("skills", choice.value, body, event.submitter);
-  } }, inputField("skills.action", choice), fields,
-  el("button", { class: "btn", type: "submit", text: p("run") }));
+  } }, inputField("skills.action", choice), fields, submit);
 }
 
 function skillsView() {
@@ -311,14 +350,17 @@ function accountsView() {
 }
 
 function updateParityStatus() {
-  if (!state.status || state.status.error) return;
   const services = $("parity-service-status");
-  if (services) services.replaceChildren(...state.status.services.map((service) =>
-    el("li", {}, el("span", { text: service.name }), el("span", { text: p("serviceState", {
-      port: service.port, state: t(serviceLabel(service)),
-    }) }))));
+  if (!state.status || state.status.error) {
+    if (services) services.replaceChildren(servicePlaceholder(state.status?.error ? "status.error" : "status.loading"));
+    return;
+  }
+  if (services) services.replaceChildren(...(state.status.services.length ? state.status.services.map((service) =>
+    el("tr", {}, el("td", { text: service.name }),
+      el("td", { text: t(serviceLabel(service)), class: service.state === "ready" ? "state-ok" : service.up ? "state-warn" : "muted" }),
+      el("td", { text: service.port }))) : [servicePlaceholder("layout.noServices")]));
   const account = $("parity-account-status");
-  if (account) account.replaceChildren(...state.status.agents.map(agentChip));
+  if (account) account.replaceChildren(...state.status.agents.map((agent) => agentChip(agent)));
   const local = $("parity-local-toggle");
   if (local) local.textContent = p("localState", { state: p(state.status.local_ai === "on" ? "on" : "off") });
 

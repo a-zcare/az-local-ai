@@ -141,3 +141,25 @@ it. The classic `%LOCALAPPDATA%\AZ AI Center`, `AZ AI Center.exe`, `launcher.ps1
 python3 -m unittest discover -s tests -p 'test_web_launcher.py'          # API, token, 127.0.0.1, install/uninstall
 python3 tests/web_smoke.py --out /tmp/az-web-smoke   # Playwright + Chromium (separate venv)
 ```
+
+### Interface and accessibility / Интерфейс и доступность
+
+The navigation rail can be collapsed with the button next to AZ AI Center. Every
+section stays available by keyboard, including the separate-window shortcuts.
+The status strip shows details on hover and focus. Home summarizes available
+services and agents, links to frequent next steps, and shows status changes
+observed since the window opened. Services has the detailed status and port
+table. Use **Open separately** to work directly in Open WebUI or ComfyUI.
+
+Кнопка рядом с AZ AI Center сворачивает меню. Разделы и кнопки отдельных окон
+доступны с клавиатуры. Подробности в полосе статусов появляются при наведении
+или фокусе. Главная показывает готовые сервисы и агенты, переходы к частым
+действиям и изменения статусов с момента открытия окна. Таблица статусов и
+портов находится в разделе «Сервисы». Кнопка **Открыть отдельно** открывает
+Open WebUI или ComfyUI в отдельном окне.
+
+The CSS tokens use a 4 px unit at 100% scale, a 15 px text baseline, neutral
+surfaces, a violet accent, and semantic status colors. Keep text and controls
+on the same tokens in both themes. The launcher uses local SVG icons and
+native confirmation dialogs. The browser smoke command is
+`python tests/web_smoke.py --out DIR` with Playwright and Chromium installed.

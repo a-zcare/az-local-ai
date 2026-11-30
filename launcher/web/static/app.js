@@ -18,6 +18,8 @@ const ICONS = {
   pause: "M8 5v14M16 5v14",
   power: "M12 3v8M6.3 6.3a8 8 0 1 0 11.4 0",
   play: "M7 5l12 7-12 7z",
+  sidebar: "M4 5h16v14H4zM9 5v14M15 9l-3 3 3 3",
+  arrow: "M5 12h14m-5-5 5 5-5 5",
   popout: "M14 4h6v6M20 4l-9 9M18 14v6H4V6h6",
 };
 
@@ -35,7 +37,7 @@ function icon(name) {
 const POLL_MS = 5000;
 const params = new URLSearchParams(location.search);
 const solo = params.get("solo") === "1";
-const state = { ui: null, dict: {}, status: null, section: "home", statusError: false };
+const state = { ui: null, dict: {}, status: null, section: "home", statusError: false, events: [], previousStatus: null };
 
 const $ = (id) => document.getElementById(id);
 
@@ -106,7 +108,8 @@ async function loadLanguage() {
   state.dict = await reply.json();
   document.documentElement.lang = state.ui.lang;
   document.querySelectorAll("[data-i18n]").forEach((node) => { node.textContent = t(node.dataset.i18n); });
-  $("sidebar").setAttribute("aria-label", t("nav.home"));
+  $("sidebar").setAttribute("aria-label", t("layout.navigation"));
+  updateNavigationToggle();
 }
 
 let pendingUi = Promise.resolve();
@@ -117,6 +120,7 @@ function saveUi(patch) {
 }
 
 async function persistUi(patch) {
+  const focusedId = document.activeElement?.id;
   try {
     state.ui = await api("/api/ui", { method: "PUT", body: patch });
     applyTheme();
@@ -125,6 +129,8 @@ async function persistUi(patch) {
   } catch (error) {
     toast(t("actions.failed", { error: error.message }));
     renderAll();
+  } finally {
+    if (focusedId) $(focusedId)?.focus({ preventScroll: true });
   }
 }
 
@@ -133,12 +139,24 @@ function visibleSections() {
   return SECTIONS.filter((section) => state.ui.sections?.[section.id] !== false);
 }
 
+function updateNavigationToggle() {
+  const expanded = document.body.dataset.nav !== "collapsed";
+  const toggle = $("nav-toggle");
+  const label = t(expanded ? "layout.collapse" : "layout.expand");
+  toggle.setAttribute("aria-expanded", String(expanded));
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+}
+
 function renderNav() {
+  const focused = document.activeElement.closest(".nav-item");
+  const wasPopout = document.activeElement.matches(".nav-pop");
+  const sectionId = focused?.dataset.section;
   const list = $("nav-list");
   list.replaceChildren(...visibleSections().map((section) => el("li",
     { class: `nav-item${section.id === state.section ? " active" : ""}`, "data-section": section.id },
     el("button", {
-      type: "button", class: "nav-link", title: t(`nav.${section.id}`),
+      type: "button", class: "nav-link", title: t(`nav.${section.id}`), "aria-label": t(`nav.${section.id}`),
       "aria-current": section.id === state.section ? "page" : null,
       onclick: () => { location.hash = section.id; },
     }, el("span", { class: "nav-icon" }, icon(section.id)),
@@ -147,6 +165,7 @@ function renderNav() {
       type: "button", class: "nav-pop", title: t("nav.popout"), "aria-label": `${t("nav.popout")}: ${t(`nav.${section.id}`)}`,
       onclick: () => popout(section.id),
     }, icon("popout")) : null)));
+  if (sectionId) list.querySelector(`[data-section="${sectionId}"] .nav-${wasPopout ? "pop" : "link"}`)?.focus({ preventScroll: true });
 }
 
 function popout(id) {
@@ -165,14 +184,90 @@ function chip(cls, text, title) {
   return el("li", { class: `chip ${cls}`, title: title || text }, el("span", { class: "chip-text", text }));
 }
 
-function agentChip(agent) {
+function renderChips(id, chips) {
+  const list = $(id);
+  chips.forEach((chip, index) => {
+    const details = chip.title;
+    chip.removeAttribute("title");
+    if (!chip.classList.contains("muted")) {
+      chip.tabIndex = 0;
+      chip.dataset.tooltip = details;
+      chip.setAttribute("aria-label", details);
+    }
+    const current = list.children[index];
+    if (!current) list.append(chip);
+    else if (current.classList.contains("muted") !== chip.classList.contains("muted")) current.replaceWith(chip);
+    else {
+      current.className = chip.className;
+      if (current.firstChild.textContent !== chip.firstChild.textContent) current.firstChild.textContent = chip.firstChild.textContent;
+      if (current.tabIndex === 0 && current.dataset.tooltip !== details) {
+        current.dataset.tooltip = details;
+        current.setAttribute("aria-label", details);
+        if (current === tooltipTarget) showTooltip(current);
+      }
+    }
+  });
+  while (list.children.length > chips.length) list.lastChild.remove();
+  if (tooltipTarget && !tooltipTarget.isConnected) hideTooltip();
+}
+
+let tooltipTarget = null;
+let tooltipTimer;
+
+function showTooltip(target) {
+  clearTimeout(tooltipTimer);
+  tooltipTarget = target;
+  const tooltip = $("status-tooltip");
+  tooltip.textContent = target.dataset.tooltip;
+  tooltip.hidden = false;
+  const { left, top, bottom } = target.getBoundingClientRect();
+  const gap = 8;
+  tooltip.style.left = `${Math.max(gap, Math.min(left, innerWidth - tooltip.offsetWidth - gap))}px`;
+  tooltip.style.top = `${bottom + tooltip.offsetHeight + gap <= innerHeight ? bottom + gap : Math.max(gap, top - tooltip.offsetHeight - gap)}px`;
+}
+
+function hideTooltip() {
+  clearTimeout(tooltipTimer);
+  tooltipTarget = null;
+  $("status-tooltip").hidden = true;
+}
+
+function setupTooltips() {
+  const topbar = $("topbar");
+  for (const event of ["pointerover", "focusin"]) {
+    topbar.addEventListener(event, ({ target }) => {
+      const trigger = target.closest("[data-tooltip]");
+      if (trigger) showTooltip(trigger);
+    });
+  }
+  for (const event of ["pointerout", "focusout"]) {
+    topbar.addEventListener(event, ({ target, relatedTarget }) => {
+      if (!tooltipTarget?.contains(target) || tooltipTarget.contains(relatedTarget)) return;
+      if (event === "focusout") hideTooltip();
+      else if (document.activeElement !== tooltipTarget) {
+        clearTimeout(tooltipTimer);
+        tooltipTimer = setTimeout(hideTooltip, 200);
+      }
+    });
+  }
+  const tooltip = $("status-tooltip");
+  tooltip.addEventListener("pointerenter", () => clearTimeout(tooltipTimer));
+  tooltip.addEventListener("pointerleave", () => {
+    if (document.activeElement !== tooltipTarget) hideTooltip();
+  });
+  topbar.addEventListener("scroll", hideTooltip);
+  window.addEventListener("resize", hideTooltip);
+  document.addEventListener("keydown", (event) => { if (event.key === "Escape") hideTooltip(); });
+}
+
+function agentChip(agent, compact = false) {
   const cls = { running: "run", ok: "ok", quota: "warn", auth: "bad", network: "bad", execution: "warn" }[agent.state] || "";
   let text = `${agent.name}: ${t(`agent.${agent.state}`)}`;
   const details = [];
   if (agent.retry_at) details.push(t("agent.until", { time: timeText(agent.retry_at) }));
   if (agent.reset_at) details.push(t("agent.reset", { time: timeText(agent.reset_at) }));
   if (details.length) text += ` · ${details.join(" · ")}`;
-  return chip(cls, text);
+  return chip(cls, compact ? agent.name : text, text);
 }
 
 function runnerChip(runner) {
@@ -183,7 +278,7 @@ function runnerChip(runner) {
   if (runner.started_at) parts.push(elapsedText(runner.started_at));
   const holds = Object.entries(runner.holds || {}).map(([name, why]) => `${name}: ${why}`);
   const title = [parts.join(" · "), t("runner.queue", runner.counts), runner.project, ...holds].filter(Boolean).join("\n");
-  return chip(cls, parts.join(" · "), title);
+  return chip(cls, parts[0], title);
 }
 
 function renderSessionControls() {
@@ -194,6 +289,9 @@ function renderSessionControls() {
   $("btn-resume-all").hidden = !enabled;
   $("btn-stop-all").disabled = state.sessionBusy || ![null, "stopping"].includes(phase);
   $("btn-resume-all").disabled = state.sessionBusy || !["stopped", "resuming"].includes(phase);
+  for (const id of ["btn-stop-all", "btn-resume-all"]) {
+    $(id).setAttribute("aria-busy", String(state.sessionBusy === id));
+  }
   $("session-state").textContent = state.sessionBusy ? t("session.working") :
     (enabled && phase ? t(`session.${phase}`) : "");
 }
@@ -203,20 +301,22 @@ function renderStatus() {
   const data = state.status;
   if (!data || data.error) {
     const text = state.statusError || data?.error ? t("status.error") : t("status.loading");
-    $("services-chips").replaceChildren(chip("muted", text, data?.error));
+    hideTooltip();
+    renderChips("services-chips", [chip("muted", text)]);
+    $("status-updated").textContent = "";
     for (const id of ["agents-chips", "runners-chips", "profile-chips"]) $(id).replaceChildren();
     $("btn-pause").disabled = true;
     return;
   }
-  $("services-chips").replaceChildren(...data.services.map((service) =>
+  renderChips("services-chips", data.services.map((service) =>
     chip(service.state === "ready" ? "ok" : service.up ? "warn" : "", service.name,
-      `${service.name} :${service.port} — ${t(serviceLabel(service))}`)));
-  $("agents-chips").replaceChildren(...data.agents.map(agentChip),
-    chip(data.aider_open ? "ok" : "", `Aider: ${t(data.aider_open ? "parity.open" : "parity.idle")}`));
-  $("runners-chips").replaceChildren(...(data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]));
+      `${service.name} · ${t(serviceLabel(service))} · ${t("layout.port")} ${service.port}`)));
+  renderChips("agents-chips", [...data.agents.map((agent) => agentChip(agent, true)),
+    chip(data.aider_open ? "ok" : "", "Aider", `Aider · ${t(data.aider_open ? "parity.open" : "parity.idle")}`)]);
+  renderChips("runners-chips", data.runners.length ? data.runners.map(runnerChip) : [chip("muted", t("status.noRunners"))]);
   const profile = data.profile || {};
-  $("profile-chips").replaceChildren(profile.enabled && profile.active
-    ? chip("ok", profile.active) : chip("muted", t("status.profileOff")));
+  renderChips("profile-chips", [profile.enabled && profile.active
+    ? chip("ok", profile.active) : chip("muted", t("status.profileOff"))]);
   const allPaused = data.runners.length > 0 && data.runners.every((runner) => runner.paused);
   const pause = $("btn-pause");
   if (pause.dataset.mode !== (allPaused ? "resume" : "pause")) {
@@ -225,13 +325,14 @@ function renderStatus() {
   }
   $("btn-pause-text").textContent = t(allPaused ? "actions.resume" : "actions.pause");
   pause.disabled = data.runners.length === 0 || state.sessionBusy || !!state.session;
-  $("topbar").title = t("status.updated", { time: timeText(data.time) });
+  $("status-updated").textContent = t("status.updated", { time: timeText(data.time) });
 }
 
 async function refreshStatus() {
   try {
     const [status, session] = await Promise.all([api("/api/status"), api("/api/session")]);
     state.status = status;
+    if (!status.error) rememberEvents(status);
     state.session = session.phase;
     state.statusError = false;
   } catch (error) {
@@ -240,6 +341,7 @@ async function refreshStatus() {
   }
   renderStatus();
   if ($("home-overview")) $("home-overview").replaceChildren(...overviewCards());
+  if ($("home-events")) $("home-events").replaceChildren(...eventRows());
   updateParityStatus();
   updateMediaStatus();
 }
@@ -247,7 +349,7 @@ async function refreshStatus() {
 async function changeSession(action) {
   if (state.sessionBusy) return;
   if (action === "stop-all" && !window.confirm(t("session.confirm"))) return;
-  state.sessionBusy = true;
+  state.sessionBusy = `btn-${action}`;
   renderStatus();
   try {
     await api(`/api/${action}`, { method: "POST", body: {} });
@@ -263,55 +365,96 @@ async function changeSession(action) {
 async function togglePause() {
   const mode = $("btn-pause").dataset.mode === "resume" ? "resume" : "pause";
   $("btn-pause").disabled = true;
+  $("btn-pause").setAttribute("aria-busy", "true");
   try {
     await api(`/api/runner/${mode}`, { method: "POST", body: {} });
     toast(t(mode === "pause" ? "actions.paused" : "actions.resumed"));
   } catch (error) {
     toast(t("actions.failed", { error: error.message }));
   }
+  $("btn-pause").removeAttribute("aria-busy");
   await refreshStatus();
 }
 
 // ----- sections -----
+function metricCard(section, value, label) {
+  return el("section", { class: "card", "data-card": section },
+    el("h2", {}, icon(section), t(`nav.${section}`)),
+    el("div", { class: "metric", text: value }),
+    el("p", { class: "metric-detail", text: label }));
+}
+
 function overviewCards() {
   const data = state.status;
-  if (!data || data.error) return [el("p", { class: "muted", text: t(data?.error ? "status.error" : "status.loading") })];
+  if (!data || data.error) return [el("p", { class: "card empty", text: t(data?.error ? "status.error" : "status.loading") })];
   const up = data.services.filter((service) => service.state === "ready").length;
+  const ready = data.agents.filter((agent) => ["ok", "running"].includes(agent.state)).length;
+  const pending = data.runners.reduce((sum, runner) => sum + runner.counts.pending, 0);
+  const failed = data.runners.reduce((sum, runner) => sum + runner.counts.failed, 0);
   return [
-    el("section", { class: "card", "data-card": "services" },
-      el("h2", { text: t("home.services", { up, total: data.services.length }) }),
-      el("ul", {}, data.services.map((service) => el("li", {},
-        el("span", { text: service.name }), el("span", { text: `:${service.port} · ${t(serviceLabel(service))}` }))))),
-    el("section", { class: "card", "data-card": "agents" },
-      el("h2", { text: t("home.agents") }),
-      el("ul", {}, data.agents.map((agent) => el("li", {},
-        el("span", { text: agent.name }),
-        el("span", { text: [t(`agent.${agent.state}`), agent.retry_at && t("agent.until", { time: timeText(agent.retry_at) })].filter(Boolean).join(" · ") }))))),
-    el("section", { class: "card", "data-card": "runners" },
-      el("h2", { text: t("home.runners") }),
-      el("ul", {}, data.runners.map((runner) => el("li", { class: "stack" },
-        el("span", { text: `${runner.name}: ${t(`runner.${runner.status}`)}${runner.task ? ` · ${runner.task}` : ""}` }),
-        el("span", { text: t("runner.queue", runner.counts) })))))];
+    metricCard("services", `${up} / ${data.services.length}`, t("layout.servicesReady")),
+    metricCard("agents", `${ready} / ${data.agents.length}`, t("layout.agentsReady")),
+    metricCard("runner", pending, t("layout.queueSummary", { failed })),
+  ];
+}
+
+function rememberEvents(status) {
+  const previous = state.previousStatus;
+  state.previousStatus = status;
+  const changes = [];
+  if (!previous) {
+    changes.push({ key: "layout.firstStatus" });
+  } else {
+    for (const service of status.services) {
+      const before = previous.services.find(({ id }) => id === service.id);
+      if (before?.state !== service.state) changes.push({ name: service.name, key: serviceLabel(service) });
+    }
+    for (const runner of status.runners) {
+      const before = previous.runners.find(({ home }) => home === runner.home);
+      if (before?.status !== runner.status || before?.task !== runner.task) {
+        changes.push({ name: runner.name, key: `runner.${runner.status}`, task: runner.task });
+      }
+    }
+  }
+  state.events = [...changes.map((change) => ({ ...change, time: status.time })), ...state.events].slice(0, 5);
+}
+
+function eventRows() {
+  if (!state.events.length) return [el("p", { class: "empty", text: t("layout.noEvents") })];
+  return [el("ul", { class: "event-list" }, state.events.map(({ name, key, task, time }) =>
+    el("li", { class: "status-row" },
+      el("span", { text: [name, t(key), task].filter(Boolean).join(" · ") }),
+      el("time", { datetime: time, text: timeText(time) }))))];
 }
 
 function homeView() {
-  return [el("p", { class: "lead", text: t("home.intro") }),
-    el("div", { class: "cards", id: "home-overview" }, overviewCards()), homeActions()];
+  const shortcuts = ["chat", "services", "runner"].filter((id) => visibleSections().some((section) => section.id === id));
+  return [el("div", { class: "cards", id: "home-overview" }, overviewCards()),
+    el("div", { class: "parity-grid home-grid" },
+      el("section", { class: "card" }, el("h2", { text: t("layout.next") }),
+        shortcuts.length ? el("div", { class: "parity-actions" }, shortcuts.map((id, index) =>
+          el("a", { class: `btn${index === 0 ? " primary" : ""}`, href: `#${id}` },
+            t(`layout.next.${id}`), icon("arrow"))))
+          : el("p", { class: "empty", text: t("layout.noShortcuts") })),
+      el("section", { class: "card" }, el("h2", { text: t("layout.events") }),
+        el("p", { class: "help", text: t("layout.eventsHint") }),
+        el("div", { id: "home-events" }, eventRows()))), homeActions()];
 }
 
 function stubView(id) {
-  return [el("section", { class: "card stub", "data-stub": id },
-    el("h2", { text: t("stub.title") }), el("p", { class: "muted", text: t(`stub.${id}`) }))];
+  return [el("section", { class: "card empty", "data-stub": id },
+    el("h2", { text: t("stub.title") }), el("p", { text: t(`stub.${id}`) }))];
 }
 
 function renderSection() {
   const id = state.section;
   $("section-title").textContent = t(`nav.${id}`);
+  $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
   const views = { home: homeView, settings: settingsView, ...parityViews,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id] ? views[id]() : stubView(id);
-  if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", text: t("solo.back") })));
+  if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
   $("section-body").replaceChildren(...view);
   document.body.dataset.section = id;
   updateParityStatus();
@@ -332,6 +475,15 @@ function onRoute() {
 
 async function start() {
   if (solo) document.body.classList.add("solo");
+  $("nav-toggle").addEventListener("click", () => {
+    document.body.dataset.nav = document.body.dataset.nav === "collapsed" ? "expanded" : "collapsed";
+    updateNavigationToggle();
+  });
+  document.querySelector(".skip-link").addEventListener("click", (event) => {
+    event.preventDefault();
+    $("content").focus();
+  });
+  setupTooltips();
   document.querySelectorAll("[data-icon]").forEach((node) => node.replaceChildren(icon(node.dataset.icon)));
   [state.ui, state.parity] = await Promise.all([api("/api/ui"), api("/api/parity")]);
   applyTheme();

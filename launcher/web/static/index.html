@@ -12,47 +12,57 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="topbar" id="topbar">
+  <a class="skip-link" href="#content" data-i18n="layout.skip">Skip to content</a>
+  <nav class="sidebar" id="sidebar" aria-label="Sections">
     <div class="brand">
       <img src="/icon.svg" alt="" width="28" height="28">
       <span class="brand-name">AZ AI Center</span>
-      <span class="brand-tag" data-i18n="app.preview">new</span>
+      <button type="button" class="btn nav-toggle" id="nav-toggle" aria-controls="nav-list" aria-expanded="true" aria-label="Collapse navigation" data-icon="sidebar"></button>
     </div>
-    <div class="status-groups">
-      <section class="status-group" aria-labelledby="st-services">
-        <h2 id="st-services" data-i18n="status.services">Services</h2>
-        <ul class="chips" id="services-chips"><li class="chip muted" data-i18n="status.loading">Loading…</li></ul>
-      </section>
-      <section class="status-group" aria-labelledby="st-agents">
-        <h2 id="st-agents" data-i18n="status.agents">Agents</h2>
-        <ul class="chips" id="agents-chips"></ul>
-      </section>
-      <section class="status-group" aria-labelledby="st-runners">
-        <h2 id="st-runners" data-i18n="status.runners">Runner</h2>
-        <ul class="chips" id="runners-chips"></ul>
-      </section>
-      <section class="status-group status-profile" aria-labelledby="st-profile">
-        <h2 id="st-profile" data-i18n="status.profile">Profile</h2>
-        <ul class="chips" id="profile-chips"></ul>
-      </section>
-    </div>
-    <div class="actions">
-      <span id="session-state" role="status" class="muted"></span>
-      <button type="button" class="btn" id="btn-pause" disabled><span class="ico" data-icon="pause"></span><span id="btn-pause-text" data-i18n="actions.pause">Pause runner</span></button>
-      <button type="button" class="btn danger" id="btn-stop-all" disabled><span class="ico" data-icon="power"></span><span data-i18n="actions.stopAll">Stop all and save</span></button>
-      <button type="button" class="btn ok" id="btn-resume-all" disabled><span class="ico" data-icon="play"></span><span data-i18n="actions.resumeAll">Resume all</span></button>
-    </div>
-  </header>
-
-  <nav class="sidebar" id="sidebar" aria-label="Sections">
     <ul id="nav-list"></ul>
   </nav>
 
+  <header class="topbar" id="topbar">
+    <div class="topbar-inner">
+      <div class="status-groups">
+        <section class="status-group" aria-labelledby="st-services">
+          <h2 id="st-services" data-i18n="status.services">Services</h2>
+          <ul class="chips" id="services-chips"><li class="chip muted" data-i18n="status.loading">Loading…</li></ul>
+        </section>
+        <section class="status-group" aria-labelledby="st-agents">
+          <h2 id="st-agents" data-i18n="status.agents">Agents</h2>
+          <ul class="chips" id="agents-chips"></ul>
+        </section>
+        <section class="status-group" aria-labelledby="st-runners">
+          <h2 id="st-runners" data-i18n="status.runners">Runner</h2>
+          <ul class="chips" id="runners-chips"></ul>
+        </section>
+        <section class="status-group status-profile" aria-labelledby="st-profile">
+          <h2 id="st-profile" data-i18n="status.profile">Profile</h2>
+          <ul class="chips" id="profile-chips"></ul>
+        </section>
+      </div>
+      <div class="actions">
+        <span id="status-updated" class="muted"></span>
+        <span id="session-state" role="status" class="muted"></span>
+        <button type="button" class="btn" id="btn-pause" disabled><span class="ico" data-icon="pause"></span><span id="btn-pause-text" data-i18n="actions.pause">Pause runner</span></button>
+        <div class="session-actions">
+          <button type="button" class="btn danger" id="btn-stop-all" disabled><span class="ico" data-icon="power"></span><span data-i18n="actions.stopAll">Stop all and save</span></button>
+          <button type="button" class="btn ok" id="btn-resume-all" disabled><span class="ico" data-icon="play"></span><span data-i18n="actions.resumeAll">Resume all</span></button>
+        </div>
+      </div>
+    </div>
+  </header>
+
   <main class="content" id="content" tabindex="-1">
-    <h1 id="section-title"></h1>
+    <div class="page-heading">
+      <h1 id="section-title"></h1>
+      <p class="lead" id="section-description"></p>
+    </div>
     <div id="section-body"></div>
   </main>
 
+  <div class="tooltip" id="status-tooltip" role="tooltip" hidden></div>
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 </body>
 </html>
