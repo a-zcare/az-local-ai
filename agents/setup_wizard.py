@@ -25,9 +25,9 @@ review router stack systems testing ui web
 NVM_TAG = "v0.40.4"
 # GitHub verified the annotated release tag. Pin the reviewed commit.
 NVM_REF = "62387b8f92aa012d48202747fd75c40850e5e261"
-DOCKER_KEY_HASH = "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
-MICROSOFT_KEY_HASH = "2fa9c05d591a1582a9aba276272478c262e95ad00acf60eaee1644d93941e3c6"
-GH_KEY_HASH = "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+DOCKER_REPOSITORY_SHA256 = "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+MICROSOFT_REPOSITORY_SHA256 = "2fa9c05d591a1582a9aba276272478c262e95ad00acf60eaee1644d93941e3c6"
+GH_REPOSITORY_SHA256 = "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
 SOURCES = {
     "wsl": "https://learn.microsoft.com/windows/wsl/install",
     "base": "https://documentation.ubuntu.com/server/how-to/software/package-management/",
@@ -229,7 +229,7 @@ def apt_repo(url, key_url, name, components, packages, *, checksum=None, prelude
 printf 'deb [arch=%s signed-by=/etc/apt/keyrings/{name}] %s %s\\n' "$(dpkg --print-architecture)" {url} {components} |
   sudo tee /etc/apt/sources.list.d/{name.split('.')[0]}.list >/dev/null
 sudo apt-get update
-sudo apt-get install {packages}'''
+sudo apt-get install --no-remove {packages}'''
 
 
 def apt_system():
@@ -302,7 +302,7 @@ def install_script(step, details):
     if step == "github":
         if apt_system():
             return apt_repo("https://cli.github.com/packages", "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
-                            "github-cli.gpg", "stable main", "gh", checksum=GH_KEY_HASH)
+                            "github-cli.gpg", "stable main", "gh", checksum=GH_REPOSITORY_SHA256)
         if shutil.which("dnf"):
             return "sudo dnf install gh"
     if step == "ollama":
@@ -316,14 +316,14 @@ def install_script(step, details):
         return apt_repo(f"https://download.docker.com/linux/{distro}",
                         f"https://download.docker.com/linux/{distro}/gpg", "docker.asc", '"$VERSION_CODENAME" stable',
                         "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
-                        checksum=DOCKER_KEY_HASH, prelude='. /etc/os-release\n: "${VERSION_CODENAME:?}"\n')
+                        checksum=DOCKER_REPOSITORY_SHA256, prelude='. /etc/os-release\n: "${VERSION_CODENAME:?}"\n')
     if step == "vscode":
         if wsl_host():
             return ("winget.exe install --exact --id Microsoft.VisualStudioCode --source winget\n"
                     "winget.exe list --exact --id Microsoft.VisualStudioCode --source winget")
         if apt_system():
             return apt_repo("https://packages.microsoft.com/repos/code", "https://packages.microsoft.com/keys/microsoft.asc",
-                            "vscode.asc", "stable main", "code", checksum=MICROSOFT_KEY_HASH)
+                            "vscode.asc", "stable main", "code", checksum=MICROSOFT_REPOSITORY_SHA256)
     if step == "continue":
         return "code --install-extension Continue.continue"
     if step == "aider":
