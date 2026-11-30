@@ -416,7 +416,7 @@ def main():
             actual["model_job"] = model_data["job"]
             models.get_by_text("Model installed", exact=False).wait_for()
             models.get_by_role("button", name="Use sample:latest for Qwen AUTO").click()
-            models.get_by_text("Qwen AUTO default", exact=False).wait_for()
+            models.locator("#models-list li").get_by_text("Qwen AUTO default", exact=False).wait_for()
             models.once("dialog", lambda dialog: dialog.dismiss())
             models.get_by_role("button", name="Remove sample:latest").click()
             check("cancelling removal leaves the model installed",
