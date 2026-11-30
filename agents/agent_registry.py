@@ -136,6 +136,8 @@ def dispatch(action, data):
             raise ValueError("Save the API key in Accounts before enabling this agent.")
         if entry.get("enabled") and entry["backend"] == "api" and not entry.get("model"):
             raise ValueError("Choose a model before enabling this API agent.")
+        if ident not in executors.DEFAULTS and entry["backend"] == "command":
+            changes["account_opt_in"] = bool(entry.get("enabled") and entry.get("api_key_env"))
         executors.save_override(ident, changes)
     else:
         raise ValueError("Unknown Agents operation.")

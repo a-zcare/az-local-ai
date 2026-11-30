@@ -547,6 +547,25 @@ class ExecutorTests(Base):
             self.assertTrue(key not in log.read_text())
         self.assertIn("[REDACTED]", (self.queue / "logs/opted-in.deepseek.1.log").read_text())
 
+    def test_custom_command_with_accounts_key_can_be_enabled(self):
+        key = secrets.token_urlsafe(36)
+        argv = ["/bin/sh", "-c", 'test -n "$EXAMPLE_API_KEY" && echo success > result', "--"]
+        values = {"title": "Keyed fixture", "roles": ["coding"], "api_key_env": "EXAMPLE_API_KEY",
+                  "interactive_argv": argv, "argv": argv}
+        self.registry("save", {"id": "keyed", "values": values | {"enabled": False}})
+        enable = {"id": "keyed", "values": {"enabled": True}}
+        self.assertEqual(self.agent_cli("agents", "save", data=enable).returncode, 1)
+        saved = self.agent_cli("accounts", "save-key", data={"provider": "keyed", "key": key})
+        self.assertEqual(saved.returncode, 0, saved.stdout)
+        registry = self.registry("save", enable)
+        row = next(entry for entry in registry["agents"] if entry["id"] == "keyed")
+        self.assertEqual((row["state"], row["interactive"], row["paid"]), ("ready", True, True))
+        self.env["HOME"] = str(self.tmp)
+        (self.queue / "pending/example.md").write_text(
+            f"REPO={self.repo}\nROLE=coding\nEXECUTOR=keyed\nEXECUTOR_LIST_ONLY=yes\nOUTPUT=result\n\nWork\n")
+        result = self.runner()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_local_safety_instruction_and_explicit_attempt_cap(self):
         from agent_registry import adapter_env, codex_options
         registry = executors.load()
