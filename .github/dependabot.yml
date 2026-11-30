@@ -30,5 +30,8 @@ updates:
         versions: [">=5,<6"]
       - dependency-name: "mcp"
         versions: [">=2,<3"]
+      # Docling Core 2.108 chunking requires semchunk <4.
+      - dependency-name: "semchunk"
+        versions: [">=4,<5"]
     schedule:
       interval: "weekly"
