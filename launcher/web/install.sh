@@ -40,16 +40,16 @@ if (( native && !browser_only )) && [[ "$mode" == install ]]; then
     desktop_ready() {
         /usr/bin/python3 -m venv --help >/dev/null 2>&1 &&
         /usr/bin/python3 -c 'import ensurepip, gi; gi.require_version("WebKit2", "4.1"); gi.require_version("AyatanaAppIndicator3", "0.1"); from gi.repository import WebKit2, AyatanaAppIndicator3' >/dev/null 2>&1 &&
-        command -v xdg-open >/dev/null
+        command -v xdg-open >/dev/null && command -v script >/dev/null && command -v ss >/dev/null
     }
     if ! desktop_ready; then
         if command -v apt-get >/dev/null; then
             sudo apt-get update
             sudo apt-get install --no-remove python3 python3-venv python3-gi python3-gi-cairo \
-                gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-ayatanaappindicator3-0.1 xdg-utils
+                gir1.2-gtk-3.0 gir1.2-webkit2-4.1 gir1.2-ayatanaappindicator3-0.1 xdg-utils util-linux iproute2
         elif command -v dnf >/dev/null; then
             sudo dnf install python3 python3-pip python3-gobject python3-cairo gtk3 \
-                webkit2gtk4.1 libayatana-appindicator-gtk3 xdg-utils
+                webkit2gtk4.1 libayatana-appindicator-gtk3 xdg-utils util-linux iproute
         else
             echo 'Install Python venv, GTK 3, WebKitGTK 4.1 and Ayatana AppIndicator, or use --browser-only.' >&2
             exit 1

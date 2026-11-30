@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-BASE = ("git", "python3", "tmux", "curl", "jq", "unzip")
+BASE = ("git", "python3", "tmux", "curl", "jq", "unzip", "script", "ss")
 GEMMA = "gemma3:1b"
 KIT_REF = "d93f8dc23458ded9be279e0b65b9b2e40d25e92c"
 # The published installer's skill inventory at KIT_REF, used for offline checks.
@@ -299,11 +299,13 @@ fi''')
 
 def install_script(step, details):
     if step == "base":
-        missing = " ".join(name for name in BASE if name in details["missing"])
+        missing = [name for name in BASE if name in details["missing"]]
         if apt_system():
-            return f"sudo apt-get update\nsudo apt-get install {missing}"
+            packages = {"script": "util-linux", "ss": "iproute2"}
+            return "sudo apt-get update\nsudo apt-get install " + " ".join(packages.get(name, name) for name in missing)
         if shutil.which("dnf"):
-            return f"sudo dnf install {missing}"
+            packages = {"script": "util-linux", "ss": "iproute"}
+            return "sudo dnf install " + " ".join(packages.get(name, name) for name in missing)
     if step == "node":
         return node_install()
     if step == "codex":
