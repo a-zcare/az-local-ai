@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Playwright smoke test of the web launcher UI (opening, navigation, languages, layout).
+
+Needs Python Playwright with Chromium (`pip install playwright && playwright install chromium`
+in a separate venv). It starts its own server on a free 127.0.0.1 port with a temporary
+config directory, so ui.json and the token of the real installation are not touched.
+Status data is real: it comes from `az-agents status --json` for the current user.
+
+    python tests/web_smoke.py --out DIR      screenshots and results.json go to DIR
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "launcher/web/server.py"
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings"]
+LABELS = {
+    "en": ["Home", "Chat", "Images", "Agents", "Runner", "Skills", "Models", "Services", "Accounts", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Runner", "Навыки", "Модели", "Сервисы", "Аккаунты", "Настройки"],
+}
+
+LAYOUT_JS = """() => {
+  const box = (node) => { const r = node.getBoundingClientRect(); return {x: r.left, y: r.top, r: r.right, b: r.bottom, w: r.width, h: r.height}; };
+  const vw = innerWidth, vh = innerHeight, problems = [];
+  const inside = (name, a, outer) => {
+    if (a.w === 0 && a.h === 0) return;
+    if (a.x < outer.x - 0.5 || a.y < outer.y - 0.5 || a.r > outer.r + 0.5 || a.b > outer.b + 0.5)
+      problems.push(`${name} outside ${JSON.stringify(outer)}: ${JSON.stringify(a)}`);
+  };
+  const overlap = (n1, a, n2, b) => {
+    if (a.w && b.w && a.x < b.r - 0.5 && b.x < a.r - 0.5 && a.y < b.b - 0.5 && b.y < a.b - 0.5)
+      problems.push(`${n1} overlaps ${n2}`);
+  };
+  const view = {x: 0, y: 0, r: vw, b: vh};
+  if (document.documentElement.scrollWidth > vw + 1) problems.push(`horizontal scroll ${document.documentElement.scrollWidth}>${vw}`);
+  if (document.documentElement.scrollHeight > vh + 1) problems.push(`page scroll ${document.documentElement.scrollHeight}>${vh}`);
+  const top = box(document.getElementById('topbar')), side = box(document.getElementById('sidebar')), main = box(document.getElementById('content'));
+  for (const [n, b] of [['topbar', top], ['sidebar', side], ['content', main]]) inside(n, b, view);
+  overlap('topbar', top, 'sidebar', side); overlap('topbar', top, 'content', main); overlap('sidebar', side, 'content', main);
+  if (main.h < 120) problems.push(`content too small: ${main.h}`);
+  const topParts = [...document.querySelectorAll('#topbar .brand, #topbar .status-group, #topbar .actions')].map(box);
+  topParts.forEach((p, i) => { inside(`topbar part ${i}`, p, top); topParts.slice(i + 1).forEach((q, j) => overlap(`topbar part ${i}`, p, `topbar part ${i + j + 1}`, q)); });
+  const buttons = [...document.querySelectorAll('#topbar .btn')].map(box);
+  buttons.forEach((p, i) => buttons.slice(i + 1).forEach((q, j) => overlap(`button ${i}`, p, `button ${i + j + 1}`, q)));
+  document.querySelectorAll('#topbar .chip').forEach((c, i) => inside(`chip ${i}`, box(c), top));
+  const navOuter = side;
+  document.querySelectorAll('.nav-item').forEach((item, i) => {
+    const b = box(item);
+    if (getComputedStyle(document.getElementById('sidebar')).overflowX !== 'auto') inside(`nav ${i}`, b, navOuter);
+    const label = item.querySelector('.nav-label');
+    if (label && label.offsetParent && label.scrollWidth > label.clientWidth + 1) problems.push(`nav label ${i} truncated`);
+  });
+  document.querySelectorAll('#content .card').forEach((c, i) => { const b = box(c); if (b.r > main.r + 0.5) problems.push(`card ${i} wider than content`); });
+  document.querySelectorAll('#topbar .btn').forEach((b, i) => { if (b.scrollWidth > b.clientWidth + 1) problems.push(`button ${i} text clipped`); });
+  return problems;
+}"""
+
+
+def start_server(env):
+    proc = subprocess.Popen([sys.executable, SERVER, "serve", "--port", "0"], env=env,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    info = Path(env["XDG_CONFIG_HOME"]) / "az-agents/ui-server.json"
+    for _ in range(100):
+        if info.is_file():
+            break
+        time.sleep(0.1)
+    port = json.loads(info.read_text())["port"]
+    token = (Path(env["XDG_CONFIG_HOME"]) / "az-agents/ui-token").read_text().strip()
+    return proc, port, token
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    temp = Path(tempfile.mkdtemp(prefix="az-web-smoke-"))
+    config = temp / "config"
+    (config / "az-agents").mkdir(parents=True)
+    real = Path(os.getenv("XDG_CONFIG_HOME", Path.home() / ".config")) / "az-agents/config"
+    if real.is_file():  # same agent switches as the real installation, read-only copy
+        shutil.copy(real, config / "az-agents/config")
+    env = dict(os.environ, XDG_CONFIG_HOME=str(config), XDG_STATE_HOME=str(temp / "state"))
+    proc, port, token = start_server(env)
+    results, failures = [], []
+
+    def check(name, ok, detail=""):
+        results.append({"check": name, "ok": bool(ok), "detail": detail})
+        if not ok:
+            failures.append(f"{name}: {detail}")
+
+    try:
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch()
+            for width, height, dpr in ((1280, 800, 1), (1280, 800, 1.5), (1920, 1080, 1), (1920, 1080, 1.5)):
+                tag = f"{width}x{height}@{int(dpr * 100)}%"
+                # bypass_csp only lets the test harness evaluate its own checks; the app runs under CSP below.
+                context = browser.new_context(viewport={"width": width, "height": height}, device_scale_factor=dpr,
+                                              bypass_csp=True)
+                page = context.new_page()
+                errors = []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+                page.goto(f"http://127.0.0.1:{port}/?token={token}")
+                check(f"{tag} token removed from address", "token" not in page.url, page.url.split("?")[0])
+                page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
+                check(f"{tag} real status in top bar", page.locator("#agents-chips .chip").count() >= 3,
+                      page.locator("#topbar").inner_text().replace("\n", " ")[:200])
+                for lang in ("en", "ru"):
+                    if lang == "ru":
+                        page.locator(".nav-link").nth(SECTIONS.index("settings")).click()
+                        page.select_option("#set-lang", "ru")
+                        page.wait_for_function("document.documentElement.lang === 'ru'")
+                    labels = page.locator(".nav-label").all_inner_texts()
+                    check(f"{tag} {lang} menu labels", labels == LABELS[lang], str(labels))
+                    for index, section in enumerate(SECTIONS):
+                        page.locator(".nav-link").nth(index).click()
+                        page.wait_for_function(f"document.body.dataset.section === '{section}'")
+                        title = page.locator("#section-title").inner_text()
+                        active = page.locator(".nav-item.active").get_attribute("data-section")
+                        body = page.locator("#section-body").inner_text().strip()
+                        check(f"{tag} {lang} open {section}", title == LABELS[lang][index] and active == section and body,
+                              title)
+                        problems = page.evaluate(LAYOUT_JS)
+                        check(f"{tag} {lang} {section} layout", not problems, "; ".join(problems[:5]))
+                    if dpr == 1 and width == 1280:
+                        page.locator(".nav-link").first.click()
+                        page.wait_for_function("document.body.dataset.section === 'home'")
+                        page.screenshot(path=args.out / f"home-{lang}-{width}x{height}.png")
+                page.locator(".nav-link").nth(SECTIONS.index("settings")).click()
+                page.select_option("#set-lang", "en")
+                page.wait_for_function("document.documentElement.lang === 'en'")
+                check(f"{tag} no script errors", not errors, "; ".join(errors[:3]))
+                context.close()
+
+            # Theme, interface scale, adaptive widths and a separate window.
+            # The app itself under the real Content-Security-Policy: no violations, no script errors.
+            context = browser.new_context(viewport={"width": 1280, "height": 800})
+            page = context.new_page()
+            csp_errors = []
+            page.on("console", lambda msg: csp_errors.append(msg.text) if msg.type == "error" else None)
+            page.on("pageerror", lambda error: csp_errors.append(str(error)))
+            page.goto(f"http://127.0.0.1:{port}/?token={token}")
+            page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
+            for index in range(len(SECTIONS)):
+                page.locator(".nav-link").nth(index).click()
+            page.locator(".nav-link").nth(SECTIONS.index("settings")).click()
+            page.wait_for_selector("#set-theme")
+            check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
+            context.close()
+
+            context = browser.new_context(viewport={"width": 1280, "height": 800}, bypass_csp=True)
+            page = context.new_page()
+            page.goto(f"http://127.0.0.1:{port}/?token={token}#settings")
+            page.wait_for_selector("#set-theme")
+            page.select_option("#set-theme", "light")
+            page.wait_for_function("document.documentElement.dataset.theme === 'light'")
+            check("theme light applied", True)
+            page.locator("#set-scale").fill("1.5")
+            page.locator("#set-scale").dispatch_event("change")
+            page.wait_for_function("getComputedStyle(document.documentElement).fontSize === '22.5px'")
+            problems = page.evaluate(LAYOUT_JS)
+            check("scale 150% layout at 1280x800", not problems, "; ".join(problems[:5]))
+            page.screenshot(path=args.out / "settings-light-scale150-1280x800.png")
+            stored = json.loads((config / "az-agents/ui.json").read_text())
+            check("settings saved to ui.json", stored["theme"] == "light" and stored["scale"] == 1.5, str(stored))
+            page.select_option("#set-theme", "dark")
+            page.locator("#set-scale").fill("1")
+            page.locator("#set-scale").dispatch_event("change")
+            page.wait_for_function("getComputedStyle(document.documentElement).fontSize === '15px'")
+            for width, height in ((1024, 700), (800, 600), (480, 800)):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(200)
+                for index, section in enumerate(SECTIONS):
+                    page.locator(".nav-link").nth(index).click()
+                    problems = page.evaluate(LAYOUT_JS)
+                    check(f"adaptive {width}x{height} {section}", not problems, "; ".join(problems[:5]))
+                page.locator(".nav-link").first.click()
+                page.wait_for_timeout(100)
+                page.screenshot(path=args.out / f"home-adaptive-{width}x{height}.png")
+            page.set_viewport_size({"width": 1280, "height": 800})
+            with page.expect_popup() as popup_info:
+                page.locator(".nav-item[data-section='runner'] .nav-pop").click()
+            popup = popup_info.value
+            popup.wait_for_function("document.body.dataset.section === 'runner'")
+            popup.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
+            check("separate window opens one section",
+                  popup.evaluate("document.body.classList.contains('solo') && getComputedStyle(document.getElementById('sidebar')).display === 'none'"))
+            popup.set_viewport_size({"width": 1100, "height": 760})
+            popup.screenshot(path=args.out / "separate-window-runner.png")
+            context.close()
+
+            anonymous = browser.new_context().new_page()
+            reply = anonymous.goto(f"http://127.0.0.1:{port}/")
+            check("no token -> 401", reply.status == 401, str(reply.status))
+            browser.close()
+    finally:
+        proc.terminate()
+        proc.wait(timeout=10)
+        shutil.rmtree(temp, ignore_errors=True)
+
+    (args.out / "results.json").write_text(json.dumps(results, ensure_ascii=False, indent=2))
+    passed = sum(item["ok"] for item in results)
+    print(f"smoke checks: {passed}/{len(results)} passed")
+    for failure in failures:
+        print("FAIL", failure)
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,5 @@
+# Window and tray of AZ AI Center (new) on Windows; installed into its own venv by install-windows.ps1.
+# pywebview (BSD-3-Clause) uses the system WebView2 through pythonnet (MIT); pystray (LGPL-3.0, used unmodified as a library); Pillow (MIT-CMU).
+pywebview==6.2.1
+pystray==0.19.5
+pillow==13.0.0

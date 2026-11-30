@@ -1,0 +1,419 @@
+#!/usr/bin/env python3
+"""AZ AI Center web launcher server (standard library only).
+
+Listens on 127.0.0.1 only. Every request except /api/health needs the random
+token from ~/.config/az-agents/ui-token (mode 600): either the `az_ui` cookie,
+set after opening `/?token=…` once, or `Authorization: Bearer …`. All actions go
+through `az-agents …`; the server keeps no runner logic of its own.
+
+    server.py serve [--port N]   run in the foreground
+    server.py ensure             start in the background if needed, print JSON {url, port}
+    server.py url                print the sign-in URL of the running server
+    server.py status             print JSON about the running server
+    server.py stop               stop the running server
+"""
+import argparse
+import hmac
+from http import HTTPStatus
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import signal
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.request import ProxyHandler, build_opener
+
+HOST = "127.0.0.1"  # never configurable: the launcher is local-only
+DEFAULT_PORT = 8770
+PORT_SPAN = 20
+WEB = Path(__file__).resolve().parent
+STATIC = WEB / "static"
+CENTER_ROOT = WEB.parent.parent
+HOME = Path.home()
+CONFIG = Path(os.getenv("XDG_CONFIG_HOME", HOME / ".config")) / "az-agents"
+TOKEN_FILE = CONFIG / "ui-token"
+SERVER_FILE = CONFIG / "ui-server.json"
+UI_FILE = CONFIG / "ui.json"
+LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
+VERSION = "0.1.0-18a1"
+LANGS = ("en", "ru")
+THEMES = ("dark", "light", "system")
+SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings")
+UI_DEFAULTS = {"lang": "en", "theme": "dark", "scale": 1.0, "sections": {name: True for name in SECTIONS}}
+MAX_BODY = 64 * 1024
+STATUS_TTL = 3.0
+
+
+def write_private(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(text)
+    os.replace(temp, path)
+
+
+def load_token(create=True):
+    try:
+        token = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if TOKEN_FILE.stat().st_mode & 0o077:
+            TOKEN_FILE.chmod(0o600)
+        if len(token) >= 32:
+            return token
+    except FileNotFoundError:
+        pass
+    if not create:
+        return None
+    token = secrets.token_urlsafe(32)
+    write_private(TOKEN_FILE, token + "\n")
+    return token
+
+
+def load_ui():
+    data = json.loads(json.dumps(UI_DEFAULTS))
+    try:
+        stored = json.loads(UI_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        stored = {}
+    try:
+        data.update(validate_ui(stored if isinstance(stored, dict) else {}, partial=True))
+    except ValueError:
+        pass
+    return data
+
+
+def validate_ui(patch, partial=False):
+    clean = {}
+    for key, value in patch.items():
+        if key == "lang" and value in LANGS:
+            clean[key] = value
+        elif key == "theme" and value in THEMES:
+            clean[key] = value
+        elif key == "scale" and isinstance(value, (int, float)) and not isinstance(value, bool) and 0.8 <= value <= 1.6:
+            clean[key] = round(float(value), 2)
+        elif key == "sections" and isinstance(value, dict) and all(
+                name in SECTIONS and isinstance(flag, bool) for name, flag in value.items()):
+            # Home and Settings stay reachable so a user can always turn sections back on.
+            clean[key] = {**UI_DEFAULTS["sections"], **value, "home": True, "settings": True}
+        elif not partial:
+            raise ValueError(f"invalid setting: {key}")
+    return clean
+
+
+def az_agents(*args, timeout=30):
+    command = os.getenv("AZ_UI_AGENTS") or str(CENTER_ROOT / "agents/az-agents.sh")
+    env = dict(os.environ, AZ_CENTER_ROOT=str(CENTER_ROOT))
+    try:
+        proc = subprocess.run(["bash", command, *args], env=env, capture_output=True, text=True,
+                              timeout=timeout, stdin=subprocess.DEVNULL)
+        return proc.returncode, proc.stdout, proc.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", "timeout"
+
+
+class StatusCache:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.value = None
+        self.stamp = 0.0
+
+    def get(self):
+        with self.lock:
+            if self.value is None or time.monotonic() - self.stamp > STATUS_TTL:
+                rc, out, err = az_agents("status", "--json")
+                try:
+                    self.value = json.loads(out) if rc == 0 else {"error": (err or out).strip()[-300:]}
+                except ValueError:
+                    self.value = {"error": "invalid status output"}
+                self.stamp = time.monotonic()
+            return self.value
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "AZ-AI-Center-Web"
+    sys_version = ""
+
+    def log_message(self, fmt, *args):  # no query strings (they may hold the token)
+        sys.stderr.write(f"{self.log_date_time_string()} {self.command} {urlsplit(self.path).path} {args[1] if len(args) > 1 else ''}\n")
+
+    # ----- helpers -----
+    def send(self, status, body=b"", ctype="application/json; charset=utf-8", headers=()):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body, ensure_ascii=False).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+                         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+        for name, value in headers:
+            self.send_header(name, value)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def host_ok(self):
+        port = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def token_ok(self):
+        token = self.server.token
+        bearer = self.headers.get("Authorization", "")
+        if bearer.startswith("Bearer ") and hmac.compare_digest(bearer[7:].strip(), token):
+            return True
+        cookie = SimpleCookie()
+        try:
+            cookie.load(self.headers.get("Cookie", ""))
+        except Exception:  # malformed cookie header
+            return False
+        return "az_ui" in cookie and hmac.compare_digest(cookie["az_ui"].value, token)
+
+    def origin_ok(self):
+        origin = self.headers.get("Origin")
+        port = self.server.server_address[1]
+        return origin is None or origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+
+    @staticmethod
+    def parse(raw):
+        data = json.loads(raw or b"{}")
+        if not isinstance(data, dict):
+            raise ValueError("JSON object expected")
+        return data
+
+    # ----- routing -----
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        if not self.host_ok():
+            return self.send(HTTPStatus.MISDIRECTED_REQUEST, {"error": "bad host"})
+        url = urlsplit(self.path)
+        if url.path == "/api/health":
+            return self.send(HTTPStatus.OK, {"ok": True, "app": "az-ai-center-web", "version": VERSION})
+        query = parse_qs(url.query)
+        if url.path == "/" and "token" in query:
+            if not hmac.compare_digest(query["token"][0], self.server.token):
+                return self.send(HTTPStatus.UNAUTHORIZED, self.denied_page(), "text/html; charset=utf-8")
+            rest = urlencode({key: values[0] for key, values in query.items() if key != "token"})
+            return self.send(HTTPStatus.SEE_OTHER, headers=(
+                ("Location", "/" + (f"?{rest}" if rest else "")),
+                ("Set-Cookie", f"az_ui={self.server.token}; Path=/; HttpOnly; SameSite=Strict")))
+        if not self.token_ok():
+            if url.path.startswith("/api/"):
+                return self.send(HTTPStatus.UNAUTHORIZED, {"error": "token required"})
+            return self.send(HTTPStatus.UNAUTHORIZED, self.denied_page(), "text/html; charset=utf-8")
+        if url.path == "/api/status":
+            return self.send(HTTPStatus.OK, self.server.status.get())
+        if url.path == "/api/ui":
+            return self.send(HTTPStatus.OK, load_ui())
+        if url.path.startswith("/api/"):
+            return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        return self.static(url.path)
+
+    def do_POST(self):
+        self.mutate()
+
+    def do_PUT(self):
+        self.mutate()
+
+    def mutate(self):
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            length = -1
+        if not 0 <= length <= MAX_BODY:
+            self.close_connection = True
+            return self.send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"},
+                             headers=(("Connection", "close"),))
+        raw = self.rfile.read(length)  # always drain the body so the reply is delivered
+        if not self.host_ok():
+            return self.send(HTTPStatus.MISDIRECTED_REQUEST, {"error": "bad host"})
+        # The custom header forces a CORS preflight that this server never approves.
+        if not self.token_ok() or not self.origin_ok() or self.headers.get("X-AZ-UI") != "1":
+            return self.send(HTTPStatus.UNAUTHORIZED, {"error": "token required"})
+        path = urlsplit(self.path).path
+        try:
+            data = self.parse(raw)
+        except (ValueError, UnicodeDecodeError) as error:
+            return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+        if path == "/api/ui" and self.command == "PUT":
+            try:
+                merged = load_ui() | validate_ui(data)
+            except ValueError as error:
+                return self.send(HTTPStatus.BAD_REQUEST, {"error": str(error)})
+            write_private(UI_FILE, json.dumps(merged, ensure_ascii=False, indent=2) + "\n")
+            return self.send(HTTPStatus.OK, merged)
+        if path in ("/api/runner/pause", "/api/runner/resume") and self.command == "POST":
+            rc, out, err = az_agents("runner", path.rsplit("/", 1)[1])
+            self.server.status.stamp = 0.0
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_GATEWAY,
+                             {"ok": rc == 0, "output": (out + err).strip()[-2000:]})
+        if path in ("/api/stop-all", "/api/resume-all") and self.command == "POST":
+            return self.send(HTTPStatus.NOT_IMPLEMENTED, {"error": "not implemented yet", "step": "18a4"})
+        return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    def static(self, path):
+        if path in ("/", ""):
+            path = "/index.html"
+        target = (STATIC / path.lstrip("/")).resolve()
+        if not target.is_relative_to(STATIC) or not target.is_file():
+            return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
+        ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        return self.send(HTTPStatus.OK, target.read_bytes(), ctype)
+
+    @staticmethod
+    def denied_page():
+        return ("<!doctype html><meta charset=utf-8><title>AZ AI Center</title>"
+                "<p>Access token required. Open <b>AZ AI Center (new)</b> or run "
+                "<code>az-agents ui url</code> in WSL/Linux and open the printed link.</p>")
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True  # Linux: only skips TIME_WAIT, two listeners on one port stay impossible
+
+    def __init__(self, port, token):
+        super().__init__((HOST, port), Handler)
+        self.token = token
+        self.status = StatusCache()
+
+
+def bind(port=None):
+    token = load_token()
+    candidates = [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + PORT_SPAN)
+    error = None
+    for candidate in candidates:
+        try:
+            return Server(candidate, token)
+        except OSError as exc:
+            error = exc
+    raise SystemExit(f"No free port on {HOST}: {error}")
+
+
+def read_server():
+    try:
+        info = json.loads(SERVER_FILE.read_text(encoding="utf-8"))
+        return info if isinstance(info, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def healthy(port):
+    try:
+        with build_opener(ProxyHandler({})).open(f"http://{HOST}:{port}/api/health", timeout=2) as reply:
+            return json.load(reply).get("app") == "az-ai-center-web"
+    except (OSError, ValueError):
+        return False
+
+
+def running():
+    info = read_server()
+    if info and isinstance(info.get("port"), int) and healthy(info["port"]):
+        return info
+    return None
+
+
+def sign_in_url(port, view=None):
+    query = {"token": load_token()}
+    if view:
+        query["view"] = view
+    return f"http://{HOST}:{port}/?{urlencode(query)}"
+
+
+def serve(port):
+    httpd = bind(port)
+    actual = httpd.server_address[1]
+    write_private(SERVER_FILE, json.dumps({"pid": os.getpid(), "port": actual, "version": VERSION}) + "\n")
+    signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
+    print(f"AZ AI Center web launcher on http://{HOST}:{actual}/ (token in {TOKEN_FILE})", flush=True)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.server_close()
+        info = read_server()
+        if info and info.get("pid") == os.getpid():
+            SERVER_FILE.unlink(missing_ok=True)
+    return 0
+
+
+def ensure(view=None):
+    info = running()
+    if not info:
+        LOG_FILE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with open(LOG_FILE, "ab", buffering=0) as log:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "serve"], stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=log, start_new_session=True, close_fds=True)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not (info := running()):
+            time.sleep(0.2)
+    if not info:
+        print(json.dumps({"error": f"server did not start, see {LOG_FILE}"}))
+        return 1
+    print(json.dumps({"url": sign_in_url(info["port"], view), "port": info["port"]}))
+    return 0
+
+
+def stop():
+    info = read_server()
+    if not info or not running():
+        print("not running")
+        return 0
+    try:
+        cmdline = Path(f"/proc/{info['pid']}/cmdline").read_bytes()
+    except OSError:
+        cmdline = b""
+    if b"server.py" not in cmdline:
+        print("not running")
+        return 0
+    os.kill(info["pid"], signal.SIGTERM)
+    for _ in range(50):
+        if not running():
+            break
+        time.sleep(0.1)
+    print("stopped")
+    return 0
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("action", nargs="?", default="serve", choices=("serve", "ensure", "url", "status", "stop"))
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--view", choices=SECTIONS)
+    args = parser.parse_args(argv)
+    os.umask(0o077)
+    if args.action == "serve":
+        return serve(args.port)
+    if args.action == "ensure":
+        return ensure(args.view)
+    if args.action == "stop":
+        return stop()
+    info = running()
+    if args.action == "status":
+        print(json.dumps({"running": bool(info), **({"port": info["port"], "pid": info["pid"]} if info else {})}))
+        return 0
+    if not info:
+        print("not running; start with: az-agents ui ensure", file=sys.stderr)
+        return 1
+    print(sign_in_url(info["port"], args.view))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
