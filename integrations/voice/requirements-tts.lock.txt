@@ -61,7 +61,7 @@ rdflib==7.6.0
 referencing==0.37.0
 regex==2026.11.25
 requests==2.34.2
-rfc3986==1.5.0
+rfc3986==2.0.0
 rich==15.0.0
 rpds-py==2026.9.1
 safetensors==0.8.0
