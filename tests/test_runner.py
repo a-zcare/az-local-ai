@@ -139,6 +139,17 @@ class QueueTests(unittest.TestCase):
     def test_out_of_credits_is_treated_as_quota(self):
         self.assertTrue(runner.LIMIT.search("ERROR: Your workspace is out of credits. Add credits to continue."))
 
+    def test_claude_turns_and_model_come_from_task_headers(self):
+        argv = runner.command("claude", True, {"MAX_TURNS": "150", "CLAUDE_MODEL": "sonnet"})
+        self.assertEqual(argv[argv.index("--max-turns") + 1], "150")
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.assertIn("--dangerously-skip-permissions", argv)
+        default = runner.command("claude", False, {})
+        self.assertGreaterEqual(int(default[default.index("--max-turns") + 1]), 100)
+        with self.assertRaises(ValueError):
+            runner.command("claude", True, {"MAX_TURNS": "many"})
+        self.assertEqual(runner.command("codex", True, {"CODEX_MODEL": "gpt-x"})[2:4], ["-m", "gpt-x"])
+
     def test_missing_counter_resumes_after_existing_logs(self):
         self.enqueue("AGENT=codex\n")
         self.env["CODEX_CMD"] = "bash -c 'echo ready > result'"
