@@ -67,6 +67,8 @@ def validate_entry(ident, entry):
     for flag in ("enabled", "local", "paid"):
         if not isinstance(entry.get(flag), bool):
             raise ValueError(f"{ident}: {flag} must be true or false")
+    if "account_opt_in" in entry and not isinstance(entry["account_opt_in"], bool):
+        raise ValueError(f"{ident}: invalid account opt-in")
     for field in ("argv", "interactive_argv", "limit_markers"):
         values = entry.get(field, [])
         if not isinstance(values, list) or len(values) > 64 or any(
@@ -205,7 +207,8 @@ def configured(ident, entry):
         return "enabled" in explicit or _local_config(f"{backend.upper()}_ENABLED", "on") == "on"
     if backend == "api":
         return bool(entry.get("model"))
-    if entry.get("paid") and _local_config("ALLOW_PAID", "off") != "on":
+    if (entry.get("paid") and not entry.get("account_opt_in")
+            and _local_config("ALLOW_PAID", "off") != "on"):
         return False
     return bool(entry.get("argv") or entry.get("interactive_argv"))
 
