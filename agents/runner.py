@@ -318,8 +318,10 @@ def candidates_for(name, config, target, category, override_order, deterministic
     critical = config.get("CRITICAL") == "yes"
     if not pipeline:
         task_order = config.get("ORDER")
-        legacy = agent_order(override_order, registry) if override_order and target == "auto" else None
-        saved_order = executors.read_document(executors.registry_path()).get("order")
+        profile = executors.active_profile()
+        legacy = (agent_order(override_order, registry)
+                  if override_order and target == "auto" and not (profile and profile["order"]) else None)
+        saved_order = (profile and profile["order"]) or executors.read_document(executors.registry_path()).get("order")
         order = ([target] if target != "auto" else agent_order(task_order, registry) if task_order
                  else executors.ordered(registry, legacy))
         allowed_local = config.get("LOCAL_OK") == "yes" and not critical

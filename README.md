@@ -122,3 +122,11 @@ with refs. Filtered backups require `gitleaks` on the launcher server's PATH.
 The **Include secrets** checkbox requires explicit confirmation. It can save keys
 and tokens in plain text, so check the destination's sharing and sync settings.
 [Backup and recovery commands](launcher/web/README.md#backups)
+
+## Profiles in the web launcher
+
+Profiles are off by default. Enable them in **Profiles** to start with **Minimal**.
+Switch from the top bar and see the current profile in the status strip. Create a
+profile or copy a preset to choose services, installed Ollama models, agent order,
+local AI and visible sections. Switching applies to future work and leaves running
+Runner tasks and services in place. [Profile presets and CLI](launcher/web/README.md#profiles)

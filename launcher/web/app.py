@@ -190,6 +190,7 @@ def run_window(base, view, smoke):
                     "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
                     "updates": window.evaluate_js("!!document.querySelector('#updates-installed')?.textContent"),
                     "doctor": window.evaluate_js("!!document.querySelector('#doctor-groups .doctor-row')"),
+                    "profiles": window.evaluate_js("!!document.querySelector('#profiles-enabled:enabled')"),
                     "backups": window.evaluate_js("!!document.querySelector('#backup-save:enabled')"),
                     "setup": window.evaluate_js("!!document.querySelector('#setup-list .setup-row')"),
                     "models": window.evaluate_js("!!document.querySelector('#models-source')"),
@@ -198,7 +199,8 @@ def run_window(base, view, smoke):
                     "gui": getattr(webview, "renderer", None) or os.environ.get("PYWEBVIEW_GUI", ""),
                 }
                 view_ready = {"models": result["models"] and result["model_picker"], "setup": result["setup"],
-                              "updates": result["updates"], "doctor": result["doctor"], "backups": result["backups"]}
+                              "updates": result["updates"], "doctor": result["doctor"], "backups": result["backups"],
+                              "profiles": result["profiles"]}
                 if result["ok"] and result["agents"] and view_ready.get(view, True):
                     break
             except Exception as error:  # page not ready yet

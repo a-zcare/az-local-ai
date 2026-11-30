@@ -561,3 +561,12 @@ body.solo .sidebar { display: none; }
 .backup-copy form { margin-top: var(--s3); }
 .parity-field > textarea { width: 100%; resize: vertical; }
 [data-section="backups"] [hidden], #backup-feedback:empty, #backup-last:empty { display: none; }
+
+#profile-picker { max-inline-size: min(14rem, 100%); }
+.status-profile .chip { max-inline-size: 16rem; overflow: hidden; text-overflow: ellipsis; }
+.profile-controls { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.profile-controls > legend { font-size: var(--heading); font-weight: 650; margin-block-end: var(--s2); }
+.profile-editor { margin-block: var(--s3); }
+.profile-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
+  gap: var(--s3); padding: 0; list-style: none; }
+.profile-list > li { min-width: 0; overflow-wrap: anywhere; }

@@ -17,6 +17,7 @@
   <script src="/updates.js" defer></script>
   <script src="/doctor.js" defer></script>
   <script src="/backups.js" defer></script>
+  <script src="/profiles.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -52,6 +53,7 @@
       </div>
       <div class="actions">
         <span id="status-updated" class="muted"></span>
+        <select id="profile-picker" hidden aria-label="Switch profile"></select>
         <span id="session-state" role="status" class="muted"></span>
         <button type="button" class="btn" id="btn-pause" disabled><span class="ico" data-icon="pause"></span><span id="btn-pause-text" data-i18n="actions.pause">Pause runner</span></button>
         <div class="session-actions">

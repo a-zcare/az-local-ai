@@ -25,10 +25,10 @@ os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, termin
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "updates", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Backups", "Updates", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Резервные копии", "Обновления", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Backups", "Profiles", "Updates", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Резервные копии", "Профили", "Обновления", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -489,6 +489,63 @@ def main():
                 check(f"Backups layout at {width}x{height}", not problems, "; ".join(problems[:5]))
                 page.screenshot(path=args.out / f"backups-fixture-{width}x{height}.png")
             page.set_viewport_size({"width": 1280, "height": 800})
+            page.locator(".nav-item[data-section='profiles'] .nav-link").click()
+            page.wait_for_selector("#profiles-enabled")
+            check("Profiles are off by default", not page.locator("#profiles-enabled").is_checked()
+                  and page.locator("#profile-picker").is_hidden())
+            page.locator("#profiles-enabled").check()
+            page.wait_for_selector("[data-profile='minimal']")
+            check("Four built-in profiles are available", page.locator("[data-profile]").count() == 4)
+            check("Minimal hides other sections", page.locator(".nav-item[data-section='models']").count() == 0)
+            page.select_option("#profile-picker", "cloud")
+            page.wait_for_function("document.querySelector('#profile-chips').textContent.includes('Cloud only')")
+            check("Top bar switches profile", page.locator(".nav-item[data-section='agents']").count() == 1
+                  and page.locator(".nav-item[data-section='services']").count() == 0)
+            page.locator("#copy-cloud").click()
+            page.locator("#profile-name").fill("Cloud fixture")
+            page.get_by_role("button", name="Save profile", exact=True).click()
+            card = page.locator("[data-profile]").filter(has_text="Cloud fixture")
+            card.wait_for()
+            custom_id = card.get_attribute("data-profile")
+            page.locator(f"#edit-{custom_id}").click()
+            page.locator("#profile-name").fill("Custom fixture")
+            page.locator("input[name='sections'][value='doctor']").check()
+            page.get_by_role("button", name="Save profile", exact=True).click()
+            page.locator("[data-profile]").filter(has_text="Custom fixture").wait_for()
+            page.select_option("#profile-picker", custom_id)
+            page.wait_for_function("document.querySelector('#profile-chips').textContent.includes('Custom fixture')")
+            check("Custom profile shows edited sections", page.locator(".nav-item[data-section='doctor']").count() == 1)
+            page.locator("#profile-create").click()
+            page.locator("#profile-name").fill("New fixture")
+            page.get_by_role("button", name="Save profile", exact=True).click()
+            page.locator("[data-profile]").filter(has_text="New fixture").wait_for()
+            check("Custom profile created without a preset", page.locator("[data-profile]").count() == 6)
+            page.locator(".nav-item[data-section='settings'] .nav-link").click()
+            page.select_option("#set-lang", "ru")
+            page.wait_for_function("document.documentElement.lang === 'ru'")
+            page.locator(".nav-item[data-section='profiles'] .nav-link").click()
+            check("Profile picker is localized", page.locator("#profile-picker").get_attribute("aria-label") == "Сменить профиль"
+                  and page.locator("#profile-picker option[value=cloud]").inner_text() == "Только облако")
+            for width, height in ((1280, 800), (480, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                problems = page.locator("html").evaluate(LAYOUT_JS)
+                if width == 480:
+                    problems = [item for item in problems if not item.startswith(("topbar part ", "chip "))]
+                if page.locator("#section-body").evaluate("(node) => node.scrollWidth > node.clientWidth"):
+                    problems.append("Profile controls scroll horizontally")
+                check(f"Profiles layout at {width}x{height}", not problems, "; ".join(problems[:5]))
+                page.screenshot(path=args.out / f"profiles-fixture-{width}x{height}.png")
+            page.once("dialog", lambda dialog: dialog.accept())
+            page.locator(f"#delete-{custom_id}").click()
+            page.wait_for_function("document.querySelector('#profile-chips').textContent.includes('Минимум')")
+            check("Deleting active profile selects Minimal", page.locator(f"[data-profile='{custom_id}']").count() == 0)
+            page.locator("#profiles-enabled").uncheck()
+            page.locator("#profile-picker").wait_for(state="hidden")
+            check("Turning profiles off restores normal navigation", page.locator(".nav-item[data-section='models']").count() == 1)
+            page.set_viewport_size({"width": 1280, "height": 800})
+            page.locator(".nav-item[data-section='settings'] .nav-link").click()
+            page.select_option("#set-lang", "en")
+            page.wait_for_function("document.documentElement.lang === 'en'")
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 

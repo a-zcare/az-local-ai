@@ -15,6 +15,7 @@
 #   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
 #   az-agents update list|check|apply TAG|rollback ID   web launcher updates (JSON)
+#   az-agents profile list|enable|switch|create|copy|edit|delete   Launcher profiles (JSON)
 #   az-agents backup list|status|configure|run|verify|restore|prune   Local snapshots (JSON)
 #   az-agents doctor check|fix FIX [--confirmed]|report   Doctor checks, fixes, support ZIP (JSON)
 #   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
@@ -33,6 +34,12 @@ set -uo pipefail
 if [[ "${1:-}" == update ]]; then
   center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
   exec python3 "$center_root/agents/updates.py" "${@:2}"
+fi
+
+# Profiles never load the runner shell configuration or create queue directories.
+if [[ "${1:-}" == profile || "${1:-}" == profiles ]]; then
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/profiles.py" "${@:2}"
 fi
 
 # Backups use their own settings and never source the runner shell configuration.
@@ -304,7 +311,7 @@ case $sub in
   ui) exec python3 "$CENTER_ROOT/launcher/web/server.py" "${POS[@]:-serve}" ;;
   auto)   project_lock "$DIR" && cmd_auto "$FULL" "$DIR" "$PROMPT" ;;
   run)    a="${POS[0]:-claude}"
-          if [[ "$a" == qwen && "$LOCAL_AI" == on ]] && ! python3 "$RUNNER" --qwen-ready; then
+          if [[ "$a" == qwen ]] && python3 "$REGISTRY" local-enabled && ! python3 "$RUNNER" --qwen-ready; then
             systemctl is-active --quiet ollama || sudo -n systemctl start ollama
             python3 "$RUNNER" --qwen-ready || { say "Ollama or the configured model is unavailable"; exit 1; }
           fi
