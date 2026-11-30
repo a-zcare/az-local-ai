@@ -24,10 +24,10 @@ from playwright.sync_api import sync_playwright
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -210,6 +210,56 @@ def main():
             page.locator("#btn-resume-all").click()
             page.locator("#btn-stop-all:enabled").wait_for()
             check("resume returns to the initial controls", page.locator("#btn-resume-all").is_disabled())
+            setup_calls = []
+            setup_rows = [
+                {"id": "wsl", "state": "missing", "status": "missing", "action": "install",
+                 "optional": False, "source": "https://learn.microsoft.com/windows/wsl/install", "details": {}},
+                {"id": "codex", "state": "warning", "status": "signed-out", "action": "connect",
+                 "optional": False, "source": "https://github.com/openai/codex", "details": {}},
+                {"id": "kit", "state": "ok", "status": "ready", "action": None,
+                 "optional": False, "source": "https://github.com/a-zcare/az-agent-kit", "details": {}},
+            ]
+
+            def setup_fixture(route):
+                action = route.request.url.rsplit("/", 1)[1]
+                if action == "check":
+                    route.fulfill(json={"steps": setup_rows, "resume": "wsl"})
+                    return
+                body = route.request.post_data_json
+                setup_calls.append((action, body))
+                if action == "run":
+                    route.fulfill(json={"opened": True})
+                    return
+                is_wsl = body["step"] == "wsl"
+                command = "wsl --install -d Ubuntu" if is_wsl else "codex login"
+                route.fulfill(json={**body, "admin": is_wsl, "command": command, "approval": "a" * 64})
+
+            page.route("**/api/setup/*", setup_fixture)
+            page.locator(".nav-item[data-section='setup'] .nav-link").click()
+            wsl = page.locator("[data-step='wsl']")
+            wsl.get_by_role("button", name="Show command").click()
+            dialog = page.get_by_role("dialog", name="Windows and Ubuntu (WSL 2)")
+            dialog.wait_for()
+            approve = dialog.get_by_role("button", name="Confirm and open terminal")
+            check("Setup lists ready, missing and warning states",
+                  page.locator("#setup-list [data-state]").all_text_contents() == ["✘ Missing", "⚠ Sign-in required", "✔ Ready"])
+            check("Setup previews the WSL command and requires administrator acknowledgement",
+                  dialog.locator("pre").inner_text() == "wsl --install -d Ubuntu" and approve.is_disabled())
+            page.keyboard.press("Escape")
+            check("Setup cancellation does not launch a terminal",
+                  not dialog.is_visible() and not any(action == "run" for action, _ in setup_calls))
+            wsl.get_by_role("button", name="Install", exact=True).click()
+            dialog.get_by_role("checkbox").check()
+            approve.click()
+            page.get_by_text("Terminal opened.", exact=False).wait_for()
+            check("Setup forwards the confirmed plan", setup_calls[-1] ==
+                  ("run", {"step": "wsl", "action": "install", "approval": "a" * 64, "admin": True}))
+            page.locator("[data-step='codex']").get_by_role("button", name="Connect").click()
+            check("Setup previews the Codex login command", page.get_by_role("dialog").locator("pre").inner_text() == "codex login")
+            page.keyboard.press("Escape")
+            page.get_by_role("button", name="Check", exact=True).click()
+            wsl.wait_for()
+            page.screenshot(path=args.out / "setup-fixture.png")
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 

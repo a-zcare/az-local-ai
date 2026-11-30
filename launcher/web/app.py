@@ -188,12 +188,14 @@ def run_window(base, view, smoke):
                     "title": window.evaluate_js("document.title"),
                     "nav": window.evaluate_js("document.querySelectorAll('.nav-item').length"),
                     "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
+                    "setup": window.evaluate_js("!!document.querySelector('#setup-list .setup-row')"),
                     "models": window.evaluate_js("!!document.querySelector('#models-source')"),
                     "model_picker": window.evaluate_js("typeof window.pywebview?.api?.choose_gguf === 'function'"),
                     "url_has_token": "token=" in (window.get_current_url() or ""),
                     "gui": getattr(webview, "renderer", None) or os.environ.get("PYWEBVIEW_GUI", ""),
                 }
-                if result["ok"] and result["agents"] and (view != "models" or result["models"] and result["model_picker"]):
+                view_ready = {"models": result["models"] and result["model_picker"], "setup": result["setup"]}
+                if result["ok"] and result["agents"] and view_ready.get(view, True):
                     break
             except Exception as error:  # page not ready yet
                 result = {"ok": False, "error": str(error)}

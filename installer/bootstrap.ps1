@@ -7,16 +7,24 @@ $ErrorActionPreference = "Stop"
 
 Write-Host "Local AI Center - Windows Bootstrap" -ForegroundColor Cyan
 
+function Install-UbuntuWsl {
+    if ($Distro -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*$') { throw 'Invalid WSL distribution name.' }
+    Write-Host "wsl --install -d $Distro"
+    Write-Host 'This step requires administrator access and may require a Windows restart.'
+    if (-not $InstallWSL) {
+        Write-Host 'Run this script with -InstallWSL to review and confirm installation.'
+        exit 1
+    }
+    if ((Read-Host 'Type INSTALL to approve administrator access and a possible restart') -cne 'INSTALL') { exit 1 }
+    $process = Start-Process wsl.exe -Verb RunAs -ArgumentList @('--install', '-d', $Distro) -Wait -PassThru
+    if ($process.ExitCode -notin @(0, 3010)) { exit $process.ExitCode }
+    Write-Host 'If Windows requests a restart, restart and run this script again. It will continue with the WSL and package checks.'
+    exit 0
+}
+
 if (-not (Get-Command wsl.exe -ErrorAction SilentlyContinue)) {
     Write-Host "WSL is missing." -ForegroundColor Yellow
-
-    if ($InstallWSL) {
-        wsl.exe --install -d $Distro
-        exit $LASTEXITCODE
-    }
-
-    Write-Host "Run with -InstallWSL to install WSL."
-    exit 1
+    Install-UbuntuWsl
 }
 
 $distros = @(
@@ -29,14 +37,7 @@ $distros = @(
 
 if ($distros -notcontains $Distro) {
     Write-Host "Distribution $Distro is missing."
-
-    if ($InstallWSL) {
-        wsl.exe --install -d $Distro
-        exit $LASTEXITCODE
-    }
-
-    Write-Host "Run with -InstallWSL to install Ubuntu."
-    exit 1
+    Install-UbuntuWsl
 }
 
 wsl.exe -d $Distro --exec uname -r

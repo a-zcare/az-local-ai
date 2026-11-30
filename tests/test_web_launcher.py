@@ -251,6 +251,22 @@ esac""",
         self.assertEqual(self.call(library, "PUT", invalid, header)[0], 400)
         self.assertEqual(stat.S_IMODE((path.parent / "roles.json").stat().st_mode), 0o600)
 
+    def test_setup_actions_require_token_and_explicit_confirmation(self):
+        path = "/api/setup/"
+        headers = {"X-AZ-UI": "1"}
+        body = {"step": "wsl", "action": "install"}
+        self.assertEqual(self.call(path + "check", auth=None)[0], 401)
+        self.assertEqual(self.call(path + "run", "POST", body, headers, auth=None)[0], 401)
+        self.assertEqual(self.call(path + "run", "POST", body, headers)[0], 400)
+        self.assertEqual(self.call(path + "run", "POST", dict(body, approval="a" * 64, admin=False), headers)[0], 400)
+        self.assertEqual(self.call(path + "plan", "POST", dict(body, step="custom-command"), headers)[0], 400)
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"setup": False}}, headers)[0], 200)
+        try:
+            self.assertEqual(self.call(path + "check")[0], 403)
+            self.assertEqual(self.call(path + "plan", "POST", body, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"setup": True}}, headers)
+
     def test_models_routes_respect_interface_settings(self):
         route = "/api/models/"
         headers = {"X-AZ-UI": "1"}
@@ -455,7 +471,7 @@ class Translations(unittest.TestCase):
         used |= {f"nav.{name}" for name in sections}
         used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
                                                "execution", "unavailable")}
-        self.assertEqual(len(sections), 10)
+        self.assertEqual(len(sections), 11)
         self.assertLessEqual(used, set(en))
 
     def test_frontend_has_no_external_resources(self):

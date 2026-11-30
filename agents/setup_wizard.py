@@ -1,0 +1,440 @@
+"""Read-only setup checks and explicit, terminal-only setup actions."""
+from concurrent.futures import ThreadPoolExecutor
+import argparse
+import hashlib
+import json
+import os
+import platform
+from pathlib import Path
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+
+BASE = ("git", "python3", "tmux", "curl", "jq", "unzip")
+GEMMA = "gemma3:1b"
+KIT_REF = "d93f8dc23458ded9be279e0b65b9b2e40d25e92c"
+# The published installer's skill inventory at KIT_REF, used for offline checks.
+KIT_SKILLS = """
+accessibility android api apple architecture audit browser-qa crossplatform data
+delivery discovery docs eval experiment flow growth market marketing memory metrics
+microsoft ml observability ops performance plan pricing product python release research
+review router stack systems testing ui web
+""".split()
+NVM_TAG = "v0.40.4"
+# GitHub verified the annotated release tag. Pin the reviewed commit.
+NVM_REF = "62387b8f92aa012d48202747fd75c40850e5e261"
+DOCKER_KEY_HASH = "1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+MICROSOFT_KEY_HASH = "2fa9c05d591a1582a9aba276272478c262e95ad00acf60eaee1644d93941e3c6"
+GH_KEY_HASH = "6084d5d7bd8e288441e0e94fc6275570895da18e6751f70f057485dc2d1a811b"
+SOURCES = {
+    "wsl": "https://learn.microsoft.com/windows/wsl/install",
+    "base": "https://documentation.ubuntu.com/server/how-to/software/package-management/",
+    "node": "https://github.com/nvm-sh/nvm",
+    "codex": "https://github.com/openai/codex",
+    "claude": "https://code.claude.com/docs/en/setup",
+    "github": "https://github.com/cli/cli/blob/trunk/docs/install_linux.md",
+    "git": "https://docs.github.com/en/account-and-profile/how-tos/email-preferences/setting-your-commit-email-address",
+    "ollama": "https://docs.ollama.com/linux",
+    "model": "https://ollama.com/library/gemma3:1b",
+    "kit": "https://github.com/a-zcare/az-agent-kit",
+    "docker": "https://docs.docker.com/engine/install/",
+    "vscode": "https://code.visualstudio.com/docs/remote/wsl",
+    "continue": "https://marketplace.visualstudio.com/items?itemName=Continue.continue",
+    "aider": "https://aider.chat/docs/install.html",
+}
+OPTIONAL = {"model", "docker", "vscode", "continue", "aider"}
+WSL = 'wsl --install -d Ubuntu'
+NVM_INIT = r'''
+export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
+export NVM_NODEJS_ORG_MIRROR=https://nodejs.org/dist
+. "$NVM_DIR/nvm.sh"
+nvm use --lts >/dev/null
+'''.strip()
+DOWNLOAD = "curl --proto '=https' --proto-redir '=https' -fsSL"
+SCRIPT = '''work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+'''
+GIT_SOURCE = "git -c core.hooksPath=/dev/null"
+GIT_DOWNLOAD = '''export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=https GIT_TERMINAL_PROMPT=0
+'''
+
+
+class SetupError(ValueError):
+    pass
+
+
+def probe(*argv, timeout=5):
+    try:
+        result = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                                env=os.environ | {"LC_ALL": "C", "NO_COLOR": "1", "GH_PROMPT_DISABLED": "1"})
+    except (OSError, subprocess.SubprocessError):
+        return None, ""
+    raw = result.stdout
+    # WSL writes UTF-16LE when output goes to a pipe.
+    output = raw.decode("utf-16-le" if b"\x00" in raw else "utf-8", errors="replace")
+    return result.returncode, output.strip("\ufeff\r\n ")
+
+
+def works(*argv):
+    return probe(*argv)[0] == 0
+
+
+def wsl_host():
+    return bool(os.getenv("WSL_DISTRO_NAME")) or "microsoft" in platform.release().lower()
+
+
+def wsl_state():
+    if not wsl_host():
+        return "na", {}
+    status, _ = probe("wsl.exe", "--status")
+    listed, listing = probe("wsl.exe", "--list", "--verbose")
+    version = probe("cmd.exe", "/d", "/c", "ver")[1]
+    build = re.search(r"\b\d+\.\d+\.\d+(?:\.\d+)?\b", version)
+    labels = r"Ubuntu(?:-[0-9.]+)?"
+    current = os.getenv("WSL_DISTRO_NAME", "")
+    if re.fullmatch(r"[A-Za-z0-9_.-]+", current) and os_release().get("ID", "").strip('"') == "ubuntu":
+        labels += "|" + re.escape(current)  # also recognize an imported Ubuntu distribution
+    distros = re.findall(rf"^[ \t]*\*?[ \t]*({labels})[ \t]+[^\r\n]+[ \t]+([12])[ \t\r]*$",
+                         listing, re.I | re.M)
+    distro, generation = next((item for item in distros if item[0].casefold() == current.casefold()),
+                              distros[0] if distros else ("", ""))
+    details = {"windows": build[0] if build else "", "distro": distro, "generation": generation}
+    if status == 0 and generation == "2":
+        return ("ready" if distro.casefold() == current.casefold() else "wsl-other"), details
+    if listed == 0 and not distro:
+        return "missing", details
+    if generation == "1":
+        return "wsl1", details
+    return "unknown", details
+
+
+def node_path():
+    nvm = Path(os.getenv("NVM_DIR") or Path.home() / ".nvm")
+    if not (nvm / "nvm.sh").is_file():
+        return None
+    rc, output = probe("bash", "-c", NVM_INIT + '\ncommand -v node')
+    return Path(output).parent if rc == 0 and Path(output).is_absolute() else None
+
+
+def os_release():
+    try:
+        return dict(line.split("=", 1) for line in Path("/etc/os-release").read_text().splitlines()
+                    if line.split("=", 1)[0] in {"ID", "VERSION_CODENAME"})
+    except OSError:
+        return {}
+
+
+def git_state(logged_in):
+    if not logged_in or not shutil.which("git"):
+        return "needs-github"
+    helper = probe("git", "config", "--global", "--get-all", "credential.https://github.com.helper")[1]
+    name, email = (probe("git", "config", "--global", "--get", f"user.{key}")[1] for key in ("name", "email"))
+    return "ready" if name and email and "gh auth git-credential" in helper else "configure"
+
+
+def kit_state():
+    import skill_kit
+
+    installed = all((Path.home() / target / f"az-{name}/SKILL.md").is_file()
+                    for target in (".agents/skills", ".claude/skills") for name in KIT_SKILLS)
+    try:
+        sources = skill_kit.config()["sources"]
+        registered = any(source.get("name") == skill_kit.DEFAULT_KIT[0] and source.get("url")
+                         and source.get("license") and source.get("revisions") for source in sources)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        return "unknown"
+    return "ready" if installed and registered else "missing"
+
+
+def ollama_state():
+    import models
+
+    gpu = len(models.gpu_memory())
+    if not shutil.which("ollama"):
+        return ("missing", {"gpu": gpu}), ("needs-ollama", {})
+    try:
+        installed = models.local_models()
+    except models.ModelError:
+        return ("offline", {"gpu": gpu}), ("needs-ollama", {})
+    running = " ".join(probe("ollama", "ps")[1].split())
+    details = {"gpu": gpu, "using_gpu": bool(re.search(r"\b[1-9]\d?% GPU\b|\b100% GPU\b", running))}
+    if any(models.canonical(row["name"]) == GEMMA for row in installed):
+        return ("ready", details), ("ready", {})
+    return ("ready", details), ("missing", {"path": str(models.store_path()), "free": models.disk_free()})
+
+
+def tool_state(name):
+    return "ready" if shutil.which(name) else "missing"
+
+
+def check():
+    import accounts
+
+    nvm_bin = node_path()
+    if nvm_bin and str(nvm_bin) not in os.environ.get("PATH", "").split(os.pathsep):
+        os.environ["PATH"] = str(nvm_bin) + os.pathsep + os.environ.get("PATH", "")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        wsl = pool.submit(wsl_state)
+        auth = {name: pool.submit(accounts.cli_status, name) for name in ("codex", "claude", "github")}
+        ollama = pool.submit(ollama_state)
+        extensions = pool.submit(probe, "code", "--list-extensions")
+        kit = pool.submit(kit_state)
+    auth = {name: result.result()["state"] for name, result in auth.items()}
+    base = [name for name in BASE if not shutil.which(name)]
+    editor = tool_state("code")
+    docker = tool_state("docker")
+    if docker == "ready" and not works("docker", "compose", "version"):
+        docker = "needs-compose"
+    extension_status, extension_list = extensions.result()
+    ollama, model = ollama.result()
+    rows = {
+        "wsl": wsl.result(),
+        "base": ("missing" if base else "ready", {"missing": base}),
+        "node": ("ready" if nvm_bin and tool_state("node") == "ready" else "missing", {}),
+        **{name: (value, {}) for name, value in auth.items()},
+        "git": (git_state(auth["github"] == "signed-in"), {}),
+        "ollama": ollama, "model": model,
+        "kit": (kit.result(), {}),
+        "docker": (docker, {}),
+        "vscode": (editor, {}),
+        "continue": ("needs-vscode" if editor == "missing" else "unknown" if extension_status != 0
+                     else "ready" if "continue.continue" in extension_list.lower().splitlines() else "missing", {}),
+        "aider": (tool_state("aider"), {}),
+    }
+    steps = []
+    for step in SOURCES:
+        status, details = rows[step]
+        state = ("ok" if status in {"ready", "signed-in", "na"} else
+                 "missing" if status == "missing" else "warning")
+        action = ("install" if status == "missing" else "connect" if status in {"signed-out", "configure", "offline"}
+                  else "install" if status == "wsl1" else None)
+        if step == "codex" and action == "install" and rows["node"][0] != "ready":
+            status, state, action = "needs-node", "warning", None
+        if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
+            action = None
+        steps.append({"id": step, "status": status, "state": state, "details": details, "action": action,
+                      "optional": step in OPTIONAL, "source": SOURCES[step]})
+    return {"steps": steps, "resume": next((item["id"] for item in steps
+                                            if item["state"] != "ok" and not item["optional"]), None)}
+
+
+def apt_repo(url, key_url, name, components, packages, *, checksum=None, prelude=""):
+    verify = (f"printf '%s  %s\\n' {checksum} \"$work/key\" | sha256sum -c -\n"
+              if checksum else "")
+    return SCRIPT + prelude + f'''{DOWNLOAD} -o "$work/key" {key_url}
+{verify}sudo install -D -m 0644 "$work/key" /etc/apt/keyrings/{name}
+printf 'deb [arch=%s signed-by=/etc/apt/keyrings/{name}] %s %s\\n' "$(dpkg --print-architecture)" {url} {components} |
+  sudo tee /etc/apt/sources.list.d/{name.split('.')[0]}.list >/dev/null
+sudo apt-get update
+sudo apt-get install {packages}'''
+
+
+def apt_system():
+    return os_release().get("ID", "").strip('"') in {"ubuntu", "debian"}
+
+
+def node_install():
+    return GIT_DOWNLOAD + f'''export NVM_DIR="${{NVM_DIR:-$HOME/.nvm}}"
+if [ ! -f "$NVM_DIR/nvm.sh" ]; then
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  {GIT_SOURCE} clone --no-checkout --depth=1 --branch {NVM_TAG} https://github.com/nvm-sh/nvm "$work/nvm"
+  test "$({GIT_SOURCE} -C "$work/nvm" rev-parse HEAD)" = {NVM_REF}
+  {GIT_SOURCE} -C "$work/nvm" checkout --detach {NVM_REF}
+  mkdir -p "$(dirname "$NVM_DIR")"
+  mv -T --no-clobber "$work/nvm" "$NVM_DIR"
+  test ! -e "$work/nvm"
+fi
+export NVM_NODEJS_ORG_MIRROR=https://nodejs.org/dist
+. "$NVM_DIR/nvm.sh" --no-use
+nvm install --lts '''.rstrip()
+
+
+def installer(url, shell="bash"):
+    return SCRIPT + f'''{DOWNLOAD} -o "$work/install.sh" {url}
+{shell} "$work/install.sh"'''
+
+
+def kit_install():
+    import skill_kit
+
+    url = skill_kit.DEFAULT_KIT[1]
+    cli = Path(__file__).resolve().with_name("az-agents.sh")
+    return SCRIPT + GIT_DOWNLOAD + f'''{GIT_SOURCE} init "$work/kit"
+{GIT_SOURCE} -C "$work/kit" fetch --depth=1 {url} {KIT_REF}
+test "$({GIT_SOURCE} -C "$work/kit" rev-parse FETCH_HEAD)" = {KIT_REF}
+{GIT_SOURCE} -C "$work/kit" checkout --detach {KIT_REF}
+test -s "$work/kit/LICENSE"
+python3 "$work/kit/scripts/install.py" --user --target all
+env AZ_CENTER_ROOT={shlex.quote(str(cli.parent.parent))} bash {shlex.quote(str(cli))} skills migrate --ref {KIT_REF}'''
+
+
+def git_connect():
+    # The account ID and login are public identifiers. Existing commit identity is preserved.
+    return '''gh auth setup-git --hostname github.com
+account=$(gh api --hostname github.com user --jq '[(.id | tostring), .login] | @tsv')
+IFS=$'\t' read -r id login <<< "$account"
+[[ "$id" =~ ^[0-9]+$ && "$login" =~ ^[A-Za-z0-9-]+$ ]]
+if ! git config --global --get user.name >/dev/null; then
+  git config --global user.name "$login"
+fi
+if ! git config --global --get user.email >/dev/null; then
+  git config --global user.email "$id+$login@users.noreply.github.com"
+fi'''
+
+
+def install_script(step, details):
+    if step == "base":
+        missing = " ".join(name for name in BASE if name in details["missing"])
+        if apt_system():
+            return f"sudo apt-get update\nsudo apt-get install {missing}"
+        if shutil.which("dnf"):
+            return f"sudo dnf install {missing}"
+    if step == "node":
+        return node_install()
+    if step == "codex":
+        return NVM_INIT + "\nnpm install --global --ignore-scripts --registry=https://registry.npmjs.org @openai/codex"
+    if step == "claude":
+        return installer("https://claude.ai/install.sh")
+    if step == "github":
+        if apt_system():
+            return apt_repo("https://cli.github.com/packages", "https://cli.github.com/packages/githubcli-archive-keyring.gpg",
+                            "github-cli.gpg", "stable main", "gh", checksum=GH_KEY_HASH)
+        if shutil.which("dnf"):
+            return "sudo dnf install gh"
+    if step == "ollama":
+        return installer("https://ollama.com/install.sh", "sh")
+    if step == "model":
+        return f"OLLAMA_HOST=127.0.0.1:11434 ollama pull {GEMMA}"
+    if step == "kit":
+        return kit_install()
+    if step == "docker" and apt_system():
+        distro = os_release().get("ID", "").strip('"')
+        return apt_repo(f"https://download.docker.com/linux/{distro}",
+                        f"https://download.docker.com/linux/{distro}/gpg", "docker.asc", '"$VERSION_CODENAME" stable',
+                        "docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin",
+                        checksum=DOCKER_KEY_HASH, prelude='. /etc/os-release\n: "${VERSION_CODENAME:?}"\n')
+    if step == "vscode":
+        if wsl_host():
+            return ("winget.exe install --exact --id Microsoft.VisualStudioCode --source winget\n"
+                    "winget.exe list --exact --id Microsoft.VisualStudioCode --source winget")
+        if apt_system():
+            return apt_repo("https://packages.microsoft.com/repos/code", "https://packages.microsoft.com/keys/microsoft.asc",
+                            "vscode.asc", "stable main", "code", checksum=MICROSOFT_KEY_HASH)
+    if step == "continue":
+        return "code --install-extension Continue.continue"
+    if step == "aider":
+        return installer("https://aider.chat/install.sh", "sh")
+    raise SetupError("See the official instructions for this operating system.")
+
+
+CONNECT = {
+    "codex": "codex login",
+    "claude": "claude auth login",
+    "github": "gh auth login --hostname github.com --git-protocol https --web",
+    "ollama": "sudo systemctl start ollama",
+}
+
+
+def plan(action, row):
+    step, details = row["id"], row["details"]
+    if row["action"] != action:
+        raise SetupError("This action is unavailable. Check the setup state again.")
+    if step == "wsl":
+        if row["status"] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
+            raise SetupError("Unexpected WSL distribution name.")
+        command = (f'wsl --set-version {details["distro"]} 2' if row["status"] == "wsl1"
+                   else WSL)
+        shell = "windows"
+    elif action == "connect":
+        command = git_connect() if step == "git" else CONNECT[step]
+        shell = "bash"
+    else:
+        command = install_script(step, details)
+        shell = "bash"
+    result = {"action": action, "step": step, "command": command, "shell": shell,
+              "admin": step == "wsl", "source": row["source"]}
+    if step == "model":
+        from models import manifest_size, ModelError
+        try:
+            size = manifest_size(GEMMA)
+        except ModelError:
+            raise SetupError("Could not verify download size in the Ollama registry.") from None
+        if details["free"] is None or details["free"] < size:
+            raise SetupError("There is not enough confirmed free space in the Ollama store.")
+        result.update(size=size, path=details["path"], model=GEMMA)
+    result["approval"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    return result
+
+
+def execute(preview):
+    if preview["shell"] == "windows":
+        # Validated fixed WSL commands and distro names only. UAC is explicit.
+        lines = preview["command"].replace("\n", " && ")
+        return subprocess.run([
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+            f"$p = Start-Process cmd.exe -Verb RunAs -ArgumentList '/d /c {lines}' -Wait -PassThru; "
+            "if (!$p) { exit 1 }; if ($p.ExitCode -eq 3010) { exit 0 }; exit $p.ExitCode",
+        ]).returncode
+    return subprocess.run(["bash", "-e", "-o", "pipefail", "-c", preview["command"]],
+                          cwd=Path.home()).returncode
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("check", "install", "connect"))
+    parser.add_argument("step", choices=tuple(SOURCES), nargs="?")
+    parser.add_argument("--confirm", metavar="APPROVAL")
+    parser.add_argument("--admin-restart", action="store_true")
+    args = parser.parse_args(argv)
+    if args.action == "check":
+        if args.step or args.confirm or args.admin_restart:
+            parser.error("use setup check without arguments")
+        print(json.dumps(check()))
+        return 0
+    if not args.step:
+        parser.error("specify a setup step")
+    try:
+        row = next(item for item in check()["steps"] if item["id"] == args.step)
+        if row["state"] == "ok":
+            print(json.dumps({"status": "already-ready"}))
+            return 0
+        preview = plan(args.action, row)
+        if not args.confirm:
+            print(json.dumps(preview))
+            return 0
+        if args.confirm != preview["approval"] or preview["admin"] != args.admin_restart:
+            raise SetupError("The plan or confirmation changed. Review the commands again.")
+        if not all(stream.isatty() for stream in (sys.stdin, sys.stdout, sys.stderr)):
+            raise SetupError("Start this step from a visible terminal.")
+        import fcntl
+
+        lock = Path(os.getenv("XDG_CONFIG_HOME") or Path.home() / ".config") / "az-agents/setup.lock"
+        lock.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with lock.open("a") as handle:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise SetupError("Another setup action is running.") from None
+            # Re-check after obtaining the lock. The read-only plan may already be obsolete.
+            row = next(item for item in check()["steps"] if item["id"] == args.step)
+            if row["state"] == "ok":
+                print(json.dumps({"status": "already-ready"}))
+                return 0
+            latest = plan(args.action, row)
+            if preview["approval"] != latest["approval"]:
+                raise SetupError("The plan changed. Review the commands again.")
+            if execute(latest):
+                raise SetupError("The setup command failed. Review the terminal and check again.")
+        print(json.dumps({"status": "restart-if-required" if preview["admin"] else "completed"}))
+        return 0
+    except (SetupError, OSError) as error:
+        print(json.dumps({"error": str(error) if isinstance(error, SetupError) else "Setup could not complete."}))
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

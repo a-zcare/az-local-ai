@@ -6,6 +6,10 @@ A Windows desktop launcher for Claude Code, Codex and optional local Qwen via Ol
 
 ![AZ AI Center 3.0 showing service controls, agent buttons and queue status in a test session](docs/az-ai-center-3.png)
 
+## First-time setup
+
+Open **AZ AI Center (new) → Setup** to check dependencies, review the exact commands, and confirm each installation or sign-in in a visible terminal. Use **Check** after each operation. After restarting Windows, reopen **Setup**. It detects the installed tools and shows the next required step. [Web launcher setup](launcher/web/README.md#setup)
+
 ## Install
 
 Use Windows 11 with WSL2, Windows PowerShell interop, Git, Python 3.10+ and tmux. To set up WSL, run `wsl --install` in Windows PowerShell. Inside Ubuntu or Debian, install prerequisites with `sudo apt update && sudo apt install -y git python3 tmux`. [WSL setup](https://learn.microsoft.com/windows/wsl/install)
