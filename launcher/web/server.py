@@ -31,6 +31,11 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from urllib.request import ProxyHandler, build_opener
 
 HOST = "127.0.0.1"  # never configurable: the launcher is local-only
+# Distinct cookie hosts under the same site, so Open WebUI's own SameSite
+# session cookie is available to embedded chat attachments.
+BROWSER_HOST = "launcher.az-ai.localhost"
+MEDIA_HOST = "apps.az-ai.localhost"
+ALLOWED_HOSTS = (HOST, "localhost", BROWSER_HOST)
 DEFAULT_PORT = 8770
 PORT_SPAN = 20
 WEB = Path(__file__).resolve().parent
@@ -45,11 +50,12 @@ TOKEN_FILE = CONFIG / "ui-token"
 SERVER_FILE = CONFIG / "ui-server.json"
 UI_FILE = CONFIG / "ui.json"
 LOG_FILE = Path(os.getenv("XDG_STATE_HOME", HOME / ".local/state")) / "az-agents/ui-server.log"
-VERSION = "0.1.0-18a2"
+VERSION = "0.1.0-18a3"
 LANGS = ("en", "ru")
 THEMES = ("dark", "light", "system")
 SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings")
 UI_DEFAULTS = {"lang": "en", "theme": "dark", "scale": 1.0, "sections": {name: True for name in SECTIONS}}
+CHAT_WORKFLOW = CENTER_ROOT / "workflows/comfyui/api/fast.json"
 MAX_BODY = 64 * 1024
 STATUS_TTL = 3.0
 
@@ -171,7 +177,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-                         "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                         f"connect-src 'self'; frame-src http://{MEDIA_HOST}:3001 http://{MEDIA_HOST}:8190; "
+                         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         for name, value in headers:
             self.send_header(name, value)
         self.end_headers()
@@ -179,8 +186,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def host_ok(self):
-        port = self.server.server_address[1]
-        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+        return self.headers.get("Host", "") in {f"{host}:{self.server.server_port}" for host in ALLOWED_HOSTS}
 
     def token_ok(self):
         token = self.server.token
@@ -196,8 +202,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def origin_ok(self):
         origin = self.headers.get("Origin")
-        port = self.server.server_address[1]
-        return origin is None or origin in (f"http://127.0.0.1:{port}", f"http://localhost:{port}")
+        return origin is None or origin == "http://" + self.headers.get("Host", "")
 
     @staticmethod
     def parse(raw):
@@ -234,6 +239,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTPStatus.OK, load_ui())
         if url.path == "/api/parity":
             return self.send(HTTPStatus.OK, parity.preferences(CONFIG))
+        if url.path == "/api/chat/workflow":
+            return self.send(HTTPStatus.OK, CHAT_WORKFLOW.read_bytes(), headers=(
+                ("Content-Disposition", 'attachment; filename="az-chat-fast.json"'),))
         if url.path.startswith("/api/"):
             return self.send(HTTPStatus.NOT_FOUND, {"error": "not found"})
         return self.static(url.path)
@@ -370,7 +378,7 @@ def sign_in_url(port, view=None):
     query = {"token": load_token()}
     if view:
         query["view"] = view
-    return f"http://{HOST}:{port}/?{urlencode(query)}"
+    return f"http://{BROWSER_HOST}:{port}/?{urlencode(query)}"
 
 
 def serve(port):

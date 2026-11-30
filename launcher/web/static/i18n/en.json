@@ -194,5 +194,19 @@
   "parity.authExplain": "See known agent limits or check Claude and Codex sign-in without generating a response.",
   "parity.limits": "Show known limits",
   "parity.probe": "Check sign-in and limits",
-  "parity.serviceState": ":{port} · {state}"
+  "parity.serviceState": ":{port} · {state}",
+  "media.start": "Start",
+  "media.startComfy": "Start ComfyUI",
+  "media.stop": "Stop ComfyUI",
+  "media.settings": "Open image settings",
+  "media.workflow": "Download default workflow",
+  "media.working": "Working…",
+  "media.unavailable": "Service status is unavailable. You can retry Start.",
+  "media.checking": "Checking service status…",
+  "media.ready": "{service} is ready.",
+  "media.waiting": "{service} is starting…",
+  "media.offline": "{service} is offline. Select Start to launch it.",
+  "media.chatGuide": "To draw in chat, start ComfyUI, turn on Image in the composer’s + menu and send your prompt. An administrator can choose the checkpoint in image settings.",
+  "media.imagesGuide": "Load a workflow and select an installed checkpoint in the ComfyUI workspace.",
+  "media.externalOnly": "For the embedded view, open AZ AI Center from its shortcut or use the address from az-agents ui url."
 }

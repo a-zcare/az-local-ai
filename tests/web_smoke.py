@@ -22,6 +22,7 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
+BROWSER_HOST = "launcher.az-ai.localhost"
 SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings"]
 LABELS = {
     "en": ["Home", "Chat", "Images", "Agents", "Runner", "Skills", "Models", "Services", "Accounts", "Settings"],
@@ -110,7 +111,7 @@ def main():
                 errors = []
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-                page.goto(f"http://127.0.0.1:{port}/?token={token}")
+                page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}")
                 check(f"{tag} token removed from address", "token" not in page.url, page.url.split("?")[0])
                 page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
                 check(f"{tag} real status in top bar", page.locator("#agents-chips .chip").count() >= 3,
@@ -130,6 +131,8 @@ def main():
                         body = page.locator("#section-body").inner_text().strip()
                         check(f"{tag} {lang} open {section}", title == LABELS[lang][index] and active == section and body,
                               title)
+                        if section in ("chat", "images"):
+                            page.screenshot(path=args.out / f"{section}-{lang}-{tag}.png")
                         problems = page.evaluate(LAYOUT_JS)
                         check(f"{tag} {lang} {section} layout", not problems, "; ".join(problems[:5]))
                     if dpr == 1 and width == 1280:
@@ -149,7 +152,7 @@ def main():
             csp_errors = []
             page.on("console", lambda msg: csp_errors.append(msg.text) if msg.type == "error" else None)
             page.on("pageerror", lambda error: csp_errors.append(str(error)))
-            page.goto(f"http://127.0.0.1:{port}/?token={token}")
+            page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}")
             page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
             for index in range(len(SECTIONS)):
                 page.locator(".nav-link").nth(index).click()
@@ -160,7 +163,7 @@ def main():
 
             context = browser.new_context(viewport={"width": 1280, "height": 800}, bypass_csp=True)
             page = context.new_page()
-            page.goto(f"http://127.0.0.1:{port}/?token={token}#settings")
+            page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}#settings")
             page.wait_for_selector("#set-theme")
             page.select_option("#set-theme", "light")
             page.wait_for_function("document.documentElement.dataset.theme === 'light'")

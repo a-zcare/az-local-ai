@@ -11,7 +11,7 @@ from status import (SERVICES, SERVICE_HEALTH, config_value, runner_homes, runner
 
 STACK = {
     "start", "all", "restart", "stop", "only-ollama", "status", "logs",
-    "only-chat", "images-async", "only-n8n", "only-search", "only-qdrant",
+    "only-chat", "images-async", "images-stop", "only-n8n", "only-search", "only-qdrant",
     "only-litellm", "only-mcp",
 }
 APPS = {

@@ -194,5 +194,19 @@
   "parity.authExplain": "Просмотрите известные лимиты агентов или проверьте вход в Claude и Codex без генерации ответа.",
   "parity.limits": "Показать известные лимиты",
   "parity.probe": "Проверить вход и лимиты",
-  "parity.serviceState": ":{port} · {state}"
+  "parity.serviceState": ":{port} · {state}",
+  "media.start": "Запустить",
+  "media.startComfy": "Запустить ComfyUI",
+  "media.stop": "Остановить ComfyUI",
+  "media.settings": "Открыть настройки изображений",
+  "media.workflow": "Скачать воркфлоу по умолчанию",
+  "media.working": "Выполняется…",
+  "media.unavailable": "Статус сервисов недоступен. Можно повторить запуск.",
+  "media.checking": "Проверяем состояние сервиса…",
+  "media.ready": "{service}: готов.",
+  "media.waiting": "{service}: запускается…",
+  "media.offline": "{service} не запущен. Нажмите «Запустить».",
+  "media.chatGuide": "Чтобы нарисовать картинку в чате, запустите ComfyUI, включите «Изображение» в меню «+» поля ввода и отправьте запрос. Администратор может выбрать модель в настройках изображений.",
+  "media.imagesGuide": "Загрузите воркфлоу и выберите установленную модель в рабочей области ComfyUI.",
+  "media.externalOnly": "Для встроенного режима откройте AZ AI Center с ярлыка или по адресу из команды az-agents ui url."
 }

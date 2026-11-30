@@ -13,14 +13,14 @@ case "$action" in
     help|-h|--help)
         cat <<HELP
 az-agents stack init|start|all|restart|stop|status|logs
-az-agents stack only-ollama|only-chat|images-async|only-n8n|only-search|only-qdrant|only-litellm|only-mcp
+az-agents stack only-ollama|only-chat|images-async|images-stop|only-n8n|only-search|only-qdrant|only-litellm|only-mcp
 Stack directory: $stack (configure AZ_STACK_DIR in az-agents config)
 Setup: $install_docs
 HELP
         exit 0 ;;
     init) exec python3 "$here/init.py" "$stack" ;;
     only-ollama) ;;
-    start|all|restart|stop|status|logs|only-chat|images-async|only-n8n|only-search|only-qdrant|only-litellm|only-mcp)
+    start|all|restart|stop|status|logs|only-chat|images-async|images-stop|only-n8n|only-search|only-qdrant|only-litellm|only-mcp)
         if [[ ! -d "$stack" ]]; then
             missing "Local AI stack is not installed. Run az-agents stack init in WSL. Setup: $install_docs"
             exit $?
@@ -101,7 +101,7 @@ comfy_start() {
         systemctl --user start local-ai-comfyui.service
     elif [[ -f ComfyUI/main.py && -x ComfyUI/.venv/bin/python ]]; then
         mkdir -p logs || return
-        nohup setsid ComfyUI/.venv/bin/python ComfyUI/main.py --listen 127.0.0.1 --port 8190 \
+        nohup setsid ComfyUI/.venv/bin/python ComfyUI/main.py --listen 127.0.0.1 --port 8190 --lowvram \
             >logs/comfyui.log 2>&1 </dev/null &
         printf '%s\n' "$!" >logs/comfyui.pid
     else
@@ -127,12 +127,27 @@ stop_pid() {
     fi
 }
 
+comfy_stop() {
+    local rc=0
+    if comfy_unit; then systemctl --user stop local-ai-comfyui.service || rc=1; fi
+    stop_pid logs/comfyui.pid main.py || rc=1
+    if (( rc )); then return "$rc"; fi
+    if [[ "${1:-}" == "stack" ]]; then return 0; fi
+    for _ in {1..20}; do
+        listeners 8190 || return 0
+        sleep 0.1
+    done
+    if listeners 8190; then
+        echo 'ComfyUI is still listening on port 8190. Stop it from the terminal or service that started it.' >&2
+        return 1
+    fi
+}
+
 stop_stack() {
     local rc=0 part=0 model
     local models=("${QWEN_MODEL:-qwen3.5:9b}" bge-m3:latest)
     if [[ ! -f .az-stack ]]; then models+=(qwen3-dev:latest); fi
-    if comfy_unit; then systemctl --user stop local-ai-comfyui.service || rc=1; fi
-    stop_pid logs/comfyui.pid main.py || rc=1
+    comfy_stop stack || rc=1
     stop_pid litellm/litellm.pid litellm || rc=1
     stop_pid mcp/mcpo.pid mcpo || rc=1
     compose stop -t 20 || part=$?
@@ -183,6 +198,7 @@ case "$action" in
     only-mcp) mcp_start 9>&- ;;
     only-litellm) ollama_start && litellm_start 9>&- ;;
     images-async) comfy_start 9>&- ;;
+    images-stop) comfy_stop ;;
     only-chat)
         ollama_start || exit $?
         if [[ -f .az-stack ]]; then

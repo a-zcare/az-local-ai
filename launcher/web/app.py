@@ -3,7 +3,8 @@
 
 Windows: this file runs with Windows Python (venv made by install-windows.ps1).
 The server runs in WSL (`server.py ensure` through wsl.exe) and listens on
-127.0.0.1; WSL forwards localhost, so the window opens http://127.0.0.1:PORT.
+127.0.0.1; WSL forwards the connection from the Windows loopback interface.
+The window opens the browser address supplied by the server.
 Linux: the server runs locally. The window is pywebview (WebView2 / WebKitGTK);
 the tray icon is pystray. Without pywebview the same page opens in an app-style
 Edge window (Windows) or the default browser. Closing the window hides it to the

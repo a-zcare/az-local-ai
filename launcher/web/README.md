@@ -2,8 +2,8 @@
 
 Preview of the single launcher for Windows and Linux. It is installed **next to** the classic
 AZ AI Center window, which keeps working unchanged until the owner decides to switch.
-This preview includes the classic window controls from step 18a2. Embedded Chat and Images
-follow in 18a3. Roles, defaults and Stop all follow in 18a4.
+This preview includes the classic window controls and embedded Chat and Images.
+Roles, defaults and Stop all follow in 18a4.
 
 ## Architecture
 
@@ -29,10 +29,40 @@ installed. On Windows, the sign-in option manages the new launcher's own Startup
 **Windows.** The server runs in WSL. `app.py` runs with Windows Python from
 `%LOCALAPPDATA%\AZ AI Center New\venv`, starts the server through
 `wsl.exe -d <distro> -u <user> --exec python3 …/server.py ensure` and opens
-`http://127.0.0.1:<port>` (WSL forwards localhost to Windows). This uses the WebView2 that ships
+`http://launcher.az-ai.localhost:<port>` (WSL forwards the Windows loopback connection).
+This uses the WebView2 that ships
 with Windows 11 and needs no compiled helper.
 
 **Linux.** Everything runs locally. Full Linux support and checks are task 28.
+
+## Chat and Images
+
+- **Chat** starts Open WebUI through the stack controller. **Images** starts or stops the
+  local ComfyUI process and shows its full workflow editor, including the checkpoint picker.
+  Both sections show the service state and offer **Open separately** when the app is ready.
+  Open WebUI keeps its own sign-in and chat history.
+- Initialize a fresh optional stack with the web runtime’s `az-agents.sh stack init`.
+  Its Open WebUI instance gets a local ComfyUI connection at `http://127.0.0.1:8190`
+  and the repo’s Fast workflow. The default is DreamShaper XL Turbo at 768×768,
+  six steps and one image. Install the checkpoint in `ComfyUI/models/checkpoints`.
+  The launcher does not download models. The stack controller starts a native
+  ComfyUI process with `--lowvram` when no matching user service manages it.
+- For an existing Open WebUI stack, use **Chat → Open image settings** as an Open WebUI
+  administrator. The new stack initializer does not overwrite existing Compose files
+  or Open WebUI settings. Enable **Image Generation**, add or edit a **ComfyUI** connection
+  with URL `http://127.0.0.1:8190`, then import **Download default workflow** from the launcher.
+  Map model to node 1 (`ckpt_name`), prompt to node 2 (`text`), width and height to
+  node 4, and steps and seed to node 5. Set the size to 768×768 and steps to 6 for
+  DreamShaper XL Turbo. Verify the connection with ComfyUI running, add installed compatible
+  checkpoint names as **Model IDs**, and choose the default in image settings.
+  Grant access to the users who need the connection. Each chat can then select among
+  the enabled image models.
+- In a local Ollama chat, turn on **Image** from the composer’s **+** menu and send a
+  request such as `нарисуй оранжевую лодку на синем озере`. Native function calling
+  requires a chat model that supports tools. With the shipped Open WebUI version you
+  can also select **Legacy** function calling for this chat to send the prompt to the
+  image backend directly. Open **Images** and stop ComfyUI when done to free its memory.
+  If an Ollama model is still resident, run `ollama stop <model>` after its chat finishes.
 
 ## Security
 
@@ -40,10 +70,16 @@ with Windows 11 and needs no compiled helper.
 - Every request except `GET /api/health` needs the token: `Authorization: Bearer …` or the
   `az_ui` cookie (`HttpOnly`, `SameSite=Strict`) set after opening `/?token=…` once; the token
   is then removed from the address bar.
-- `Host` must be `127.0.0.1:<port>` or `localhost:<port>` (DNS rebinding). Changes need the
+- The allowed request hosts are `127.0.0.1`, `localhost`, and
+  `launcher.az-ai.localhost`, each on the bound port. Changes need the
   `X-AZ-UI: 1` header and a same-origin `Origin`, bodies are limited to 64 KB.
 - Strict Content-Security-Policy, `X-Frame-Options: DENY`, `no-store`; settings in
   `~/.config/az-agents/ui.json` (mode 600) are validated against a fixed list.
+  The launcher and embedded services use separate `.localhost` hostnames on the same
+  site. This preserves ComfyUI's browser origin checks and lets Open WebUI load its
+  private chat attachments with its own cookie. The browser does not forward the
+  launcher cookie to the service hostname. For embedded views, use the launcher
+  shortcut or the browser address from `az-agents ui url`.
 
 ## Install, open, remove
 
