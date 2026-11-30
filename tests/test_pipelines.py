@@ -289,11 +289,11 @@ class StateAndHandoffTests(Base):
         self.assertEqual((first["status"], first["executor"], first["attempt"]), ("done", "claude", 1))
         self.assertTrue(first["started_at"] and first["finished_at"])
         self.env["STUB_CLAUDE"] = self.env["STUB_CODEX"] = "fail"
-        self.env["MAX_ATTEMPTS"] = "1"
+        self.env.update(MAX_ATTEMPTS="1", POLL_SEC="60")
         self.assertEqual(self.runner().returncode, 3)
         self.assertEqual(self.state("b-second")["status"], "waiting")
         self.assertEqual(self.state("b-second")["last_result"], "execution")
-        time.sleep(1.1)
+        (self.queue / "state/b-second.claude.retry").write_text("0")
         self.assertEqual(self.runner().returncode, 4)
         self.assertEqual(self.state("b-second")["status"], "failed")
         raw = json.loads((self.queue / "state/queue-state.json").read_text())
@@ -377,11 +377,12 @@ class StateAndHandoffTests(Base):
 
     def test_automatic_handoff_after_n_failures_and_timeout(self):
         self.enqueue("flaky", "HANDOFF_ON=failures:2")
-        self.env["STUB_CLAUDE"] = "fail"
+        self.env.update(STUB_CLAUDE="fail", POLL_SEC="60")
         self.assertEqual(self.runner().returncode, 3)
         self.assertEqual(handoff.forced(self.queue, "flaky"), "claude")
         self.assertEqual(self.called(), ["claude"])  # waits for Claude, no early switch
-        time.sleep(1.1)
+        # Expire the retry explicitly so the assertions do not cross a wall-clock boundary.
+        (self.queue / "state/flaky.claude.retry").write_text("0")
         self.assertEqual(self.runner().returncode, 0)
         self.assertEqual(handoff.forced(self.queue, "flaky"), "codex")
         self.assertEqual(self.called(), ["claude", "claude", "codex"])
