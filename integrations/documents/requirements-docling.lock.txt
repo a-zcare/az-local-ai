@@ -63,7 +63,7 @@ nvidia-cusparselt-cu13==0.8.1
 nvidia-nccl-cu13==2.30.7
 nvidia-nvjitlink==13.5.37
 nvidia-nvshmem-cu13==3.7.2
-nvidia-nvtx==13.2.86
+nvidia-nvtx==13.5.25
 olefile==0.47
 omegaconf==2.4.0
 opencv-python-headless==5.1.0.95
