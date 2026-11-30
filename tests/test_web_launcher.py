@@ -1,4 +1,5 @@
 """API tests for the web launcher (launcher/web/server.py) and its JSON status sources."""
+from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import hashlib
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 STATIC = ROOT / "launcher/web/static"
 sys.path.insert(0, str(ROOT / "agents"))
+import backups
 import updates
 
 
@@ -294,6 +296,30 @@ esac""",
         finally:
             self.call("/api/ui", "PUT", {"sections": {"updates": True}}, headers)
 
+    def test_backup_routes_require_auth_and_explicit_enablement(self):
+        route = "/api/backups/"
+        headers = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call(route + "list", auth=None)[0], 401)
+        code, _, body = self.call(route + "list")
+        self.assertEqual(code, 200)
+        initial = json.loads(body)
+        self.assertFalse(initial["settings"]["enabled"])
+        self.assertFalse(initial["settings"]["secrets"])
+        self.assertEqual(initial["snapshots"], [])
+        self.assertEqual(self.call(route + "run", "POST", {})[0], 401)
+        code, _, body = self.call(route + "run", "POST", {}, headers)
+        self.assertEqual((code, json.loads(body)["error"]), (400, "disabled"))
+        self.assertEqual(self.call(route + "tick", "POST", {}, headers)[0], 400)
+        settings = dict(initial["settings"], secrets=True)
+        code, _, body = self.call(route + "configure", "POST", settings, headers)
+        self.assertEqual((code, json.loads(body)["error"]), (400, "consent"))
+        self.assertEqual(self.call("/api/ui", "PUT", {"sections": {"backups": False}}, headers)[0], 200)
+        try:
+            self.assertEqual(self.call(route + "list")[0], 403)
+            self.assertEqual(self.call(route + "run", "POST", {}, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"backups": True}}, headers)
+
     def test_doctor_routes_validate_requests_and_settings(self):
         route = "/api/doctor/"
         headers = {"X-AZ-UI": "1"}
@@ -519,6 +545,138 @@ esac""",
         self.assertEqual(self.call("/api/resume-all", "POST", {}, header)[0], 200)
 
 
+class BackupSnapshots(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.base = Path(directory.name)
+        scope = patch.dict(os.environ, HOME=directory.name, XDG_CONFIG_HOME=str(self.base / "config"),
+                           XDG_STATE_HOME=str(self.base / "state"), XDG_DATA_HOME=str(self.base / "data"),
+                           AZ_LOG_DIR=str(self.base / "logs"), WSL_DISTRO_NAME="")
+        scope.start()
+        self.addCleanup(scope.stop)
+        queues = patch("backups.runner_homes", return_value=[self.base / "runner"])
+        queues.start()
+        self.addCleanup(queues.stop)
+        (self.base / "runner/pending").mkdir(parents=True)
+        (self.base / "runner/pending/task.md").write_text("REPO=/tmp/demo\n")
+        config = backups.config_dir()
+        config.mkdir(parents=True)
+        (config / "agents.json").write_text('{"active": true}\n')
+        (config / "secrets.env").write_text("PLACEHOLDER=demo-value\n")
+        source = self.base / "source"
+        source.mkdir()
+        (source / "sample.txt").write_text("A simple fixture.\n")
+        (source / ".env").write_text("PLACEHOLDER=demo-value\n")
+        (source / "linked").symlink_to(config / "secrets.env")
+        self.data = backups.settings() | {"destination": str(self.base / "copies"),
+                                         "enabled": True, "keep": 1, "sources": ["settings", "queue", "folders"],
+                                         "folders": [str(source)]}
+
+    def test_snapshot_restoration_integrity_and_retention(self):
+        backups.action("configure", self.data.copy())
+        with patch("backups.scan") as scan:
+            first = backups.action("run", {})
+            self.assertEqual(first["status"], "created")
+            scan.assert_called_once()
+            self.assertEqual(backups.action("verify", {"id": first["id"]})["status"], "verified")
+            root = Path(self.data["destination"])
+            self.assertTrue((root / first["id"] / "SHA256SUMS").read_text())
+            restore = self.base / "recovered"
+            request = {"id": first["id"], "destination": str(restore)}
+            self.assertEqual(backups.action("restore", request)["status"], "restored")
+            self.assertTrue((restore / "data/settings/agents.json").exists())
+            self.assertTrue((restore / "data/queue/1-runner/pending/task.md").exists())
+            self.assertTrue((restore / "data/folders/1-source/sample.txt").exists())
+            self.assertFalse(any(path.name in (".env", "secrets.env", "linked") for path in restore.rglob("*")))
+            with self.assertRaisesRegex(backups.BackupError, "exists"):
+                backups.action("restore", request)
+            (root / first["id"] / "data/settings/agents.json").write_text("{}")
+            with self.assertRaisesRegex(backups.BackupError, "integrity"):
+                backups.action("verify", {"id": first["id"]})
+            unrelated = root / "untouched"
+            unrelated.mkdir()
+            second = backups.action("run", {})
+            self.assertEqual(second["removed"], [first["id"]])
+            self.assertTrue(unrelated.is_dir())
+            self.assertEqual(len(backups.action("list", {})["snapshots"]), 1)
+
+    def test_schedule_single_attempt_and_failed_state(self):
+        self.data.update(schedule="weekly", time="08:30", weekday=0)
+        backups.action("configure", self.data.copy())
+        with patch("backups.datetime") as clock, patch("backups.scan", side_effect=backups.BackupError("secret-found")):
+            clock.now.return_value = datetime(2026, 11, 30, 8, 29)
+            self.assertEqual(backups.action("tick", {})["status"], "idle")
+            clock.now.return_value = datetime(2026, 11, 30, 8, 30)
+            self.assertEqual(backups.action("tick", {}), {"status": "failed", "error": "secret-found"})
+            self.assertEqual(backups.action("tick", {})["status"], "idle")
+            self.assertTrue(backups.action("status", {})["last"]["scheduled"])
+            self.assertEqual(backups.action("list", {})["snapshots"], [])
+
+    def test_opt_in_and_active_source_overlap(self):
+        with self.assertRaisesRegex(backups.BackupError, "consent"):
+            backups.action("configure", self.data | {"secrets": True})
+        with self.assertRaisesRegex(backups.BackupError, "overlap"):
+            backups.action("configure", self.data | {"destination": str(self.base / "runner/copies")})
+        backups.action("configure", self.data | {"secrets": True, "confirm_secrets": True})
+        result = backups.action("run", {})
+        self.assertEqual(result["status"], "created")
+        snapshot = Path(self.data["destination"]) / result["id"]
+        self.assertTrue((snapshot / "data/settings/secrets.env").is_file())
+        self.assertTrue((snapshot / "data/folders/1-source/.env").is_file())
+        with backups.lock():
+            with self.assertRaisesRegex(backups.BackupError, "busy"):
+                backups.action("run", {})
+
+    def test_mirror_and_bundle_from_local_git_fixture(self):
+        source = self.base / "repository"
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        (source / "note.txt").write_text("A committed fixture.\n")
+        subprocess.run(["git", "-C", str(source), "add", "note.txt"], check=True)
+        subprocess.run(["git", "-C", str(source), "-c", "user.name=Fixture",
+                        "-c", "user.email=fixture@example.invalid", "commit", "-qm", "Fixture"], check=True)
+        subprocess.run(["git", "-C", str(source), "tag", "fixture"], check=True)
+        run = backups.command
+
+        def local_git(args, **kwargs):
+            if args[:3] == ["git", "-c", "credential.helper=!gh auth git-credential"]:
+                args = [*args[:-2], str(source), args[-1]]
+            return run(args, **kwargs)
+
+        backups.action("configure", self.data | {"sources": ["github"]})
+        with patch("backups.command", side_effect=local_git), patch("backups.github_repositories", return_value=["fixture/demo"]), patch("backups.scan"):
+            result = backups.action("run", {})
+            self.assertEqual(result["status"], "created")
+            snapshot = Path(self.data["destination"]) / result["id"]
+            mirror = snapshot / "data/github/fixture/demo.git"
+            bundle = mirror.with_suffix(".bundle")
+            self.assertIn("refs/tags/fixture", backups.git(mirror, "bundle", "list-heads", str(bundle)))
+            self.assertEqual(backups.verify(snapshot)["status"], "verified")
+
+    @unittest.skipUnless(shutil.which("gitleaks"), "requires Gitleaks")
+    def test_filtered_sources_use_real_scanner_before_publication(self):
+        source = self.base / "repository"
+        subprocess.run(["git", "init", "-q", str(source)], check=True)
+        marker = "fixture-private-marker"
+        tracked = source / "sample.txt"
+        tracked.write_text(f"A line containing {marker}.\n")
+        git = ["git", "-C", str(source), "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"]
+        subprocess.run([*git, "add", "sample.txt"], check=True)
+        subprocess.run([*git, "commit", "-qm", "First fixture revision"], check=True)
+        tracked.write_text("The next revision omits the marker.\n")
+        subprocess.run([*git, "commit", "-qam", "Second fixture revision"], check=True)
+        with self.assertRaisesRegex(backups.BackupError, "secret-found"):
+            backups.scan(source, "git", [marker])
+
+        self.data["sources"] = ["folders"]
+        backups.action("configure", self.data.copy())
+        tracked = self.base / "source/sample.txt"
+        tracked.write_text(f"A line containing {marker}.\n")
+        with patch("backups.known_secrets", return_value=[marker]):
+            self.assertEqual(backups.action("run", {})["error"], "secret-found")
+        self.assertEqual(list(Path(self.data["destination"]).iterdir()), [])
+
+
 class Translations(unittest.TestCase):
     def test_en_and_ru_have_the_same_keys_and_cover_the_ui(self):
         en = json.loads((STATIC / "i18n/en.json").read_text())
@@ -543,7 +701,9 @@ class Translations(unittest.TestCase):
         used |= {f"nav.{name}" for name in sections}
         used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
                                                "execution", "unavailable")}
-        self.assertEqual(len(sections), 13)
+        backup_js = (STATIC / "backups.js").read_text()
+        used |= {f"backups.{key}" for key in re.findall(r'\bbk\("([\w.]+)"', backup_js)}
+        self.assertEqual(len(sections), 14)
         self.assertLessEqual(used, set(en))
 
     def test_frontend_has_no_external_resources(self):

@@ -106,3 +106,19 @@ Run `az-agents uninstall` in WSL, or run `bash install.sh --uninstall` from the 
 - **The window fails to start.** Close any running copy, rerun the installer from the intended WSL2 distribution and open the EXE using Windows Explorer.
 - **The agent says it needs sign-in or is on hold.** Run `az-agents auth` in WSL and use the provider's sign-in command if needed. A quota hold clears according to the runner's retry state.
 - **Which versions are supported?** The 3.0 desktop launcher runs on Windows 11 with WSL2. WSL1 and standalone Linux desktop launch are outside this release. Optional services use fixed localhost ports and require their upstream runtimes.
+
+## Backups in the web launcher
+
+Open **Backups** to opt in. Choose your own GitHub repositories, az-agents settings,
+task queues and logs, or selected folders. The default destination is
+`Desktop/AZ-Backups`. Choose manual, daily or weekly runs and the number of copies
+to keep. The local launcher server runs the schedule in local time and shows the
+latest success or error. A daily or weekly run can catch up later on its scheduled
+day while the server is running.
+
+GitHub copies need `git` and an authenticated `gh` account with read access to the
+repositories. Copies include a Git mirror and a standalone bundle for repositories
+with refs. Filtered backups require `gitleaks` on the launcher server's PATH.
+The **Include secrets** checkbox requires explicit confirmation. It can save keys
+and tokens in plain text, so check the destination's sharing and sync settings.
+[Backup and recovery commands](launcher/web/README.md#backups)

@@ -551,3 +551,13 @@ body.solo .sidebar { display: none; }
 .doctor-text { flex: 1 1 20rem; min-width: 0; }
 .doctor-title { margin: 0; font-size: 1rem; }
 .doctor-why { margin: .25rem 0 0; }
+
+.backup-check { display: flex; gap: var(--s2); align-items: center; min-height: var(--target); }
+.backup-check input { accent-color: var(--accent); }
+.backup-sources { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); margin: 0; }
+.backup-copy { min-width: 0; overflow-wrap: anywhere; }
+.backup-copy h3, .backup-copy p { margin: 0; }
+.backup-copy > * + * { margin-top: var(--s2); }
+.backup-copy form { margin-top: var(--s3); }
+.parity-field > textarea { width: 100%; resize: vertical; }
+[data-section="backups"] [hidden], #backup-feedback:empty, #backup-last:empty { display: none; }

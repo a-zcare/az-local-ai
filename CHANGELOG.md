@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added opt-in local backups in the web launcher and `az-agents backup`. Choose
+  GitHub mirrors and bundles, az-agents settings, queues and logs, and selected
+  folders. Backups support manual and scheduled runs, retention, SHA-256 and
+  bundle verification, and recovery into a new directory. Including secrets
+  requires confirmation.
+
 - Added **Doctor** to the web launcher and `az-agents doctor check|fix|report` (JSON).
   It checks WSL, disks, RAM/VRAM, tools, sign-in, Ollama, services, runners, task
   files, settings permissions, shortcuts, version and Agent Kit sources, explains each

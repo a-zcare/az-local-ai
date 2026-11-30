@@ -15,6 +15,7 @@
 #   az-agents agents status|save|order|preferences   shared registry (JSON)
 #   az-agents accounts status|save-key|remove-key|auth  account status and credentials
 #   az-agents update list|check|apply TAG|rollback ID   web launcher updates (JSON)
+#   az-agents backup list|status|configure|run|verify|restore|prune   Local snapshots (JSON)
 #   az-agents doctor check|fix FIX [--confirmed]|report   Doctor checks, fixes, support ZIP (JSON)
 #   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
@@ -32,6 +33,13 @@ set -uo pipefail
 if [[ "${1:-}" == update ]]; then
   center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
   exec python3 "$center_root/agents/updates.py" "${@:2}"
+fi
+
+# Backups use their own settings and never source the runner shell configuration.
+if [[ "${1:-}" == backup ]]; then
+  PATH="$PATH:$HOME/.local/bin"; export PATH
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/backups.py" "${@:2}"
 fi
 
 # Doctor checks are read-only; fixes are looked up again before they run.

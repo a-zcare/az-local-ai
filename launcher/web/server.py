@@ -255,6 +255,14 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError, subprocess.SubprocessError):
             return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to check the setup state."})
 
+    def backup_command(self, action, data=None):
+        try:
+            rc, out, _ = az_agents("backup", action, timeout=86400 if action in {"run", "verify", "restore"} else 30,
+                                   input_text=json.dumps(data) if data is not None else None)
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, self.parse(out))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_GATEWAY, {"error": "command"})
+
     def doctor_command(self, *args, timeout=120):
         try:
             rc, out, _ = az_agents("doctor", *args, timeout=timeout)
@@ -321,6 +329,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(code, body)
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
+        if url.path in ("/api/backups/list", "/api/backups/status"):
+            if not settings.load_ui(UI_FILE)["sections"]["backups"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            return self.backup_command(url.path.rsplit("/", 1)[1])
         if url.path == "/api/doctor/check":
             if not settings.load_ui(UI_FILE)["sections"]["doctor"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
@@ -416,6 +428,15 @@ class Handler(BaseHTTPRequestHandler):
                 pattern = updates.VERSION if field == "tag" else updates.RUNTIME_ID
                 if pattern.fullmatch(value):
                     return self.update_command(action, value)
+            return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+        if self.command == "POST" and path.startswith("/api/backups/"):
+            if not ui["sections"]["backups"]:
+                return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+            action = path.rsplit("/", 1)[1]
+            if path == "/api/backups/run" and not data:
+                return self.backup_command(action)
+            if path == f"/api/backups/{action}" and action in ("configure", "verify", "restore", "prune"):
+                return self.backup_command(action, data)
             return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
         if self.command == "POST" and path in ("/api/doctor/fix", "/api/doctor/report", "/api/doctor/open-reports"):
             if not ui["sections"]["doctor"]:
@@ -677,17 +698,29 @@ def sign_in_url(port, view=None):
     return f"http://{BROWSER_HOST}:{port}/?{urlencode(query)}"
 
 
+def backup_scheduler(stop):
+    while not stop.is_set():
+        try:
+            az_agents("backup", "tick", timeout=86400)
+        except (OSError, subprocess.SubprocessError):
+            pass  # the next tick will try again if the current slot was never recorded
+        stop.wait(30)
+
+
 def serve(port):
     httpd = bind(port)
     actual = httpd.server_address[1]
     write_private(SERVER_FILE, json.dumps({"pid": os.getpid(), "port": actual, "version": VERSION}) + "\n")
     signal.signal(signal.SIGTERM, lambda *_: threading.Thread(target=httpd.shutdown, daemon=True).start())
     print(f"AZ AI Center web launcher on http://{HOST}:{actual}/ (token in {TOKEN_FILE})", flush=True)
+    stop = threading.Event()
+    threading.Thread(target=backup_scheduler, args=(stop,), daemon=True).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        stop.set()
         httpd.server_close()
         info = read_server()
         if info and info.get("pid") == os.getpid():

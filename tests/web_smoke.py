@@ -25,10 +25,10 @@ os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, termin
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "updates", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "updates", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Updates", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Обновления", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Backups", "Updates", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Резервные копии", "Обновления", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -93,10 +93,13 @@ def main():
     if real.is_file():  # same agent switches as the real installation, read-only copy
         shutil.copy(real, config / "az-agents/config")
     env = dict(os.environ, HOME=str(temp), XDG_CONFIG_HOME=str(config), XDG_DATA_HOME=str(temp / "data"), XDG_STATE_HOME=str(temp / "state"))
+    env["RUNNER_HOME"] = env["RUNNER_HOMES"] = str(temp / "runner")
     for name in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
                  "GH_CONFIG_DIR", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         env.pop(name, None)
     env["AZ_LOG_DIR"] = str(temp / "logs")
+    user_bins = str(Path.home() / ".local/bin")
+    env["PATH"] = os.pathsep.join((env.get("PATH", ""), user_bins))
     proc, port, token = start_server(env)
     results, failures = [], []
 
@@ -163,7 +166,7 @@ def main():
             page = context.new_page()
             csp_errors = []
             def record_console(message):
-                expected = (message.location["url"].endswith(("/api/updates/apply", "/api/doctor/fix"))
+                expected = (message.location["url"].endswith(("/api/updates/apply", "/api/doctor/fix", "/api/backups/restore"))
                             and "400" in message.text)
                 if message.type == "error" and not expected:
                     csp_errors.append(message.text)
@@ -421,6 +424,71 @@ def main():
             page.screenshot(path=args.out / "doctor-fixture-1280x800.png")
             page.locator("#doctor-groups").screenshot(path=args.out / "doctor-fixture-groups-1280.png")
             page.unroute("**/api/doctor/*", doctor_fixture)
+            page.locator(".nav-item[data-section='backups'] .nav-link").click()
+            page.locator("#backup-save:enabled").wait_for()
+            check("Backups default to disabled with secrets excluded",
+                  not page.locator("#backup-enabled").is_checked() and not page.locator("#backup-secrets").is_checked()
+                  and page.locator("#backup-run").is_disabled())
+            page.locator("#backup-secrets").check()
+            page.once("dialog", lambda dialog: dialog.dismiss())
+            page.locator("#backup-save").click()
+            check("Dismissing the secret warning leaves the existing config untouched",
+                  not (config / "az-agents/backup.json").exists())
+            page.locator("#backup-secrets").uncheck()
+            page.locator("#backup-enabled").check()
+            user_folder = temp / "fixture-backup-folder"
+            user_folder.mkdir()
+            (user_folder / "readme.txt").write_text("A fixture for UI recovery.\n")
+            (user_folder / ".env").write_text("PLACEHOLDER=demo-value\n")
+            page.locator("#backup-settings").uncheck()
+            page.locator("#backup-folders").check()
+            page.locator("#backup-folders-list").fill(str(user_folder))
+            page.locator("#backup-destination").fill(str(temp / "backup-copies"))
+            page.locator("#backup-schedule").select_option("weekly")
+            check("Weekly backups show day and time", page.locator("#backup-weekday").is_visible()
+                  and page.locator("#backup-time").is_visible())
+            page.locator("#backup-schedule").select_option("manual")
+            page.locator("#backup-save").click()
+            page.locator("#backup-run:enabled").wait_for()
+            scanner = shutil.which("gitleaks") or os.access(Path.home() / ".local/bin/gitleaks", os.X_OK)
+            if scanner:
+                page.locator("#backup-run").click()
+                copy = page.locator(".backup-copy").first
+                copy.wait_for()
+                copy.get_by_role("button", name="Verify").click()
+                page.get_by_text("SHA-256 and Git bundle checks passed.").wait_for()
+                recovered = temp / "backup-recovered"
+                copy.get_by_role("textbox", name="New folder for recovery").fill(str(recovered))
+                copy.get_by_role("button", name="Restore").click()
+                page.get_by_text(f"Recovered into {recovered}.").wait_for()
+                check("Backups can be verified and restored without secret files",
+                      (recovered / "data/folders/1-fixture-backup-folder/readme.txt").is_file()
+                      and not any(path.name == ".env" for path in recovered.rglob("*")))
+                copy.get_by_role("button", name="Restore").click()
+                page.get_by_text("That folder already exists. Choose a new folder.").wait_for()
+                check("Existing restore folder is left intact", (recovered / "SHA256SUMS").is_file())
+            else:
+                page.locator("#backup-run").click()
+                page.get_by_text("Install Gitleaks to create a filtered backup.").wait_for()
+                check("Missing scanner is reported without a saved backup", not page.locator(".backup-copy").count())
+            if scanner:
+                page.locator("#backup-schedule").select_option("daily")
+                page.locator("#backup-time").fill("00:00")
+                page.locator("#backup-save").click()
+                page.locator(".backup-copy").nth(1).wait_for(timeout=50000)
+                check("Launcher scheduler publishes a copy and updates the notification",
+                      "Backup created and verified." in page.locator("#backup-last").inner_text())
+            for width, height in ((1280, 800), (480, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                problems = page.locator("html").evaluate(LAYOUT_JS)
+                if width == 480:
+                    # At narrow widths the shared top bar scrolls vertically by design.
+                    problems = [item for item in problems if not item.startswith(("topbar part ", "chip "))]
+                    if page.locator("#section-body").evaluate("(node) => node.scrollWidth > node.clientWidth"):
+                        problems.append("Backup controls scroll horizontally")
+                check(f"Backups layout at {width}x{height}", not problems, "; ".join(problems[:5]))
+                page.screenshot(path=args.out / f"backups-fixture-{width}x{height}.png")
+            page.set_viewport_size({"width": 1280, "height": 800})
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 

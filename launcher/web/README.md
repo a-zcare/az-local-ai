@@ -393,3 +393,42 @@ On a fresh Windows machine, prepare WSL before starting the WSL-hosted launcher.
 The CLI returns JSON. `az-agents setup check` reads the current status. `az-agents setup install STEP` and `az-agents setup connect STEP` display the plan. From a visible terminal, repeat the command with `--confirm APPROVAL` using the approval value in the plan. For WSL, also pass `--admin-restart` to confirm elevation and a possible restart. The launcher uses its private copy of `az-agents`, which can also be called with `AZ_CENTER_ROOT` set to the source checkout.
 
 Linux uses the local package manager for system packages. The automated Docker and VS Code repository steps target Ubuntu and Debian. On other distributions, use the linked vendor instructions. Gemma 3 is optional. The wizard shows its full download estimate and the Ollama model store before confirmation. Account sign-in uses the provider's own CLI and existing account.
+
+## Backups
+
+The feature starts disabled on both Linux and Windows (WSL2). The launcher server
+checks the last attempted slot every 30 seconds. A failed scheduled attempt is
+reported once and can be retried with **Back up now**. The latest result persists
+across server restarts.
+
+Backup and recovery work locally. A GitHub snapshot reads the repositories owned
+by the account currently signed in to GitHub CLI. Git LFS objects, issues and
+release assets are outside the Git mirror. With secrets excluded, known credential
+files are skipped, known credentials in settings and logs are masked, and Gitleaks
+checks staged files and Git history before a copy is published. Filtered folder
+copies include UTF-8 files up to 32 MiB. Folder snapshots skip symlinks, special
+files and `.git` internals. A scan finding stops the snapshot. Scanners detect
+known patterns and cannot certify that arbitrary data is free of secrets.
+Backups are stored as ordinary files. Protect their destination, especially when
+**Include secrets** is enabled.
+
+Verify a copy from the launcher before using it. Recovery verifies SHA-256 and
+each Git bundle and writes to a fresh directory. Select a new target if that
+directory already exists. Review recovered files before copying individual
+settings or tasks back into use. To recover a Git worktree from a bundle, use
+`git clone /path/to/recovered/data/github/OWNER/REPO.bundle /path/to/new-worktree`.
+The mirror under the same path as `REPO.git` preserves the repository's refs.
+
+The JSON CLI accepts the full settings object on stdin for `configure`. Read the
+initial object with `az-agents backup list` and update its `settings` object. Add
+`"confirm_secrets": true` when enabling secret inclusion.
+
+```sh
+az-agents backup list
+az-agents backup status
+az-agents backup configure < backup-settings.json
+az-agents backup run
+jq -n --arg id "$snapshot" '{id:$id}' | az-agents backup verify
+jq -n --arg id "$snapshot" --arg dest "$recovery" '{id:$id,destination:$dest}' | az-agents backup restore
+printf '%s\n' '{"confirmed":true}' | az-agents backup prune
+```
