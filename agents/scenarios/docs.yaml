@@ -1,0 +1,33 @@
+# Документация: анализ → написание → сверка
+name: docs
+title: Документация
+description: Найти пробелы, написать документацию и сверить её с кодом.
+stages:
+  - id: analysis
+    title: Что не описано
+    role: analysis
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota, "failures:2"]
+    prompt: |
+      Find undocumented or outdated behaviour related to the request.
+    acceptance: [List of documentation gaps is written.]
+  - id: write
+    title: Написание документации
+    role: report
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota, "failures:2"]
+    confirm: "Список пробелов готов. Писать документацию?"
+    prompt: |
+      Update README and docs for the gaps. Commit on the current branch.
+    acceptance: [Documentation is updated and committed.]
+  - id: audit
+    title: Сверка с кодом
+    role: audit
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota]
+    prompt: |
+      Check every command and path in the changed documentation against the code.
+    acceptance: [Each documented command and path is checked.]

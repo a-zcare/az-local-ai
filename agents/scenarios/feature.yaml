@@ -1,0 +1,47 @@
+# Разработка функции: анализ → разработка → тесты → отчёт
+name: feature
+title: Разработка функции
+description: Анализ требований, реализация, проверка и отчёт.
+stages:
+  - id: analysis
+    title: Анализ требований и план изменений
+    role: analysis
+    executor: claude
+    fallback: [codex]
+    switch_on: [quota, "failures:2", timeout]
+    timeout_min: 60
+    prompt: |
+      Read the repository and the request. Write the requirements, affected files,
+      risks and a step-by-step plan. Do not change code in this stage.
+    acceptance: [Requirements, affected files and plan are written to the stage result.]
+  - id: coding
+    title: Реализация
+    role: coding
+    executor: codex
+    fallback: [claude]
+    switch_on: [quota, "failures:2", timeout]
+    timeout_min: 120
+    prompt: |
+      Implement the plan from the analysis stage result (.az/results). Keep changes small,
+      add or update tests, commit on the current branch with a clear message.
+    acceptance: [The change is implemented and committed, with tests.]
+  - id: tests
+    title: Проверка и тесты
+    role: tests
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota, "failures:2"]
+    confirm: "Код готов. Запустить этап проверки и тестов?"
+    prompt: |
+      Run the existing test suites, compare results with the plan and record failures.
+      Fix only test-blocking defects; report anything larger.
+    acceptance: [Test commands and results are recorded.]
+  - id: report
+    title: Отчёт
+    role: report
+    executor: claude
+    fallback: [codex]
+    switch_on: [quota]
+    prompt: |
+      Summarise what was done, checks run, risks and remaining work.
+    acceptance: [Report lists changes, checks and remaining work.]

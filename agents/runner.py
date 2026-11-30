@@ -13,6 +13,8 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
+import threading
 import time
 from urllib.request import ProxyHandler, build_opener
 from zoneinfo import ZoneInfo
@@ -25,6 +27,8 @@ AGENTS = ("claude", "codex", "qwen")
 COOLDOWN = int(os.getenv("COOLDOWN_SEC", "1800"))
 POLL = int(os.getenv("POLL_SEC", "30"))
 MAX_FAILURES = int(os.getenv("MAX_ATTEMPTS", "3"))
+# TIMEOUT_MIN is in minutes; tests shrink the unit to seconds.
+TIMEOUT_UNIT = int(os.getenv("TIMEOUT_UNIT_SEC", "60"))
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 LIMIT = re.compile(
     r"^(?:error:\s*)?(?:you(?:['’]ve| have) hit your\b.*\blimit\b"
@@ -117,15 +121,15 @@ def heartbeat(status, **data):
     update(status=status, pid=os.getpid(), **data)
 
 
-def model():
-    return local_config("QWEN_MODEL", "qwen3.5:9b")
+def model(config=None):
+    return (config or {}).get("QWEN_MODEL") or local_config("QWEN_MODEL", "qwen3.5:9b")
 
 
-def qwen_ready():
+def qwen_ready(config=None):
     try:
         opener = build_opener(ProxyHandler({}))
         with opener.open("http://127.0.0.1:11434/api/tags", timeout=2) as response:
-            return any(item["name"] == model() for item in json.load(response)["models"])
+            return any(item["name"] == model(config) for item in json.load(response)["models"])
     except (OSError, ValueError, KeyError):
         return False
 
@@ -154,10 +158,10 @@ def command(agent, full, config=None):
         return ["codex", "exec"] + (["-m", model_name] if model_name else []) + flags
     profile = os.path.expanduser(os.path.expandvars(local_config("QWEN_CODEX_HOME", "$HOME/.codex-qwen")))
     return ["env", f"CODEX_HOME={profile}", "codex", "exec", "--oss",
-            "--local-provider", "ollama", "-m", model(), "--sandbox", "workspace-write"]
+            "--local-provider", "ollama", "-m", model(config), "--sandbox", "workspace-write"]
 
 
-def run(argv, repo, logfile, *lock_fds):
+def run(argv, repo, logfile, *lock_fds, timeout=None):
     tail = deque(maxlen=80)
     env = os.environ.copy()
     for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY",
@@ -169,6 +173,18 @@ def run(argv, repo, logfile, *lock_fds):
                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                   text=True, errors="replace", start_new_session=True,
                                   pass_fds=lock_fds) as proc:
+                expired = threading.Event()
+
+                def expire():
+                    expired.set()
+                    try:
+                        os.killpg(proc.pid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                timer = threading.Timer(timeout, expire) if timeout else None
+                if timer:
+                    timer.daemon = True
+                    timer.start()
                 try:
                     for line in proc.stdout:
                         stream.write(line)
@@ -184,7 +200,15 @@ def run(argv, repo, logfile, *lock_fds):
                     except subprocess.TimeoutExpired:
                         os.killpg(proc.pid, signal.SIGKILL)
                     raise
-                return proc.wait(), tail
+                finally:
+                    if timer:
+                        timer.cancel()
+                rc = proc.wait()
+                if expired.is_set():
+                    stream.write(f"\n[runner] timeout after {timeout} s\n")
+                    tail.append("AZ_RUNNER_TIMEOUT")
+                    return 124, tail
+                return rc, tail
     except FileNotFoundError:
         return 127, ["CLI unavailable"]
 
@@ -195,6 +219,25 @@ def git(repo, *args):
 
 def update(**data):
     atomic(STATE / "current.json", json.dumps(data, ensure_ascii=False))
+
+
+def mark(name, **fields):
+    """Best-effort queue-state update; the queue never stops because of it."""
+    try:
+        import queue_state
+        queue_state.record(ROOT, name, **fields)
+    except (OSError, ValueError) as error:
+        print(f"queue-state: {error}", file=sys.stderr)
+
+
+def known_agents():
+    names = {*AGENTS, "script"}
+    try:
+        import executors
+        names.update(executors.load())
+    except (OSError, ValueError):
+        pass
+    return names
 
 
 def log(message):
@@ -209,12 +252,18 @@ def task_attempt(path, full, lock_fd):
     project = next((line.removeprefix("REPO=") for line in header.splitlines() if line.startswith("REPO=")), "")
     project = Path(project).expanduser().resolve()
     key = hashlib.sha256(os.fsencode(project)).hexdigest()
-    with (STATE / f"project-{key}.lock").open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return "waiting"
-        return attempt_locked(path, full, lock_fd, lock.fileno())
+    import handoff
+    try:
+        with handoff.task_lock(ROOT, path.stem) as task_lock, \
+                (STATE / f"project-{key}.lock").open("a") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                mark(path.stem, status="waiting", next_step="another agent works in this project")
+                return "waiting"
+            return attempt_locked(path, full, lock_fd, lock.fileno(), task_lock.fileno())
+    except handoff.TaskBusy:
+        return "waiting"
 
 
 def prepare_context(name, repo, config, prompt):
@@ -224,9 +273,10 @@ def prepare_context(name, repo, config, prompt):
     directory.mkdir(parents=True, exist_ok=True, mode=0o700)
     path = directory / (digest(name) + ".report")
     logs = []
+    agents = known_agents() - {"script"}
     for entry in LOGS.glob("*.log"):
         prefix, agent, attempt = (".." + entry.stem).rsplit(".", 2)
-        if prefix == ".." + name and agent in AGENTS and attempt.isdecimal():
+        if prefix == ".." + name and agent in agents and attempt.isdecimal():
             logs.append(entry)
     prior = max(logs, key=lambda entry: entry.stat().st_mtime, default=None)
     result = prepare(STATE, repo, config, prompt, model(), prior)
@@ -237,9 +287,10 @@ def prepare_context(name, repo, config, prompt):
 def last_attempt(name, counter):
     # Logs survive resets and restoration of older queue state.
     latest = number(counter)
+    agents = known_agents()
     for path in LOGS.iterdir():
         prefix, agent, attempt = (".." + path.stem).rsplit(".", 2)
-        if prefix == ".." + name and agent in (*AGENTS, "script") and attempt.isdecimal():
+        if prefix == ".." + name and agent in agents and attempt.isdecimal():
             latest = max(latest, int(attempt))
         elif path.name.startswith(name + "."):
             suffix = path.name[len(name) + 1:]
@@ -249,7 +300,43 @@ def last_attempt(name, counter):
     return latest
 
 
-def attempt_locked(path, full, lock_fd, project_fd):
+def candidates_for(name, config, target, category, override_order, deterministic):
+    """[(executor id, backend, registry entry)] in try order.
+
+    Tasks without ROLE/EXECUTOR headers or a handoff keep the original
+    claude/codex/qwen selection unchanged.
+    """
+    import executors
+    import handoff
+    forced = handoff.forced(ROOT, name)
+    pipeline = bool(config.get("ROLE") or config.get("EXECUTOR") or forced)
+    if deterministic:
+        return False, [("script", "script", None)]
+    if not pipeline:
+        order = [target] if target != "auto" else agent_order(override_order or ",".join(AGENTS))
+        allowed_qwen = target == "qwen" or (
+            config.get("LOCAL_OK") == "yes" and config.get("CRITICAL") != "yes")
+        if target == "auto" and not override_order:
+            preferred = {"architecture": "claude", "development": "codex",
+                         "testing": "codex", "routine": "qwen"}.get(category)
+            if preferred in order:
+                order.remove(preferred)
+                order.insert(0, preferred)
+        return False, [(a, a, None) for a in order if agent_enabled(a) and (a != "qwen" or allowed_qwen)]
+    registry = executors.load()
+    if forced and forced not in registry:
+        forced = None
+    executor = config.get("EXECUTOR") or (target if target != "auto" else "auto")
+    role = config.get("ROLE") or None
+    fallback = [part for part in config.get("FALLBACK", "").split(",") if part.strip()]
+    ids = executors.order_for(role, executor, [part.strip() for part in fallback],
+                              critical=config.get("CRITICAL") == "yes",
+                              allow_weak=config.get("ALLOW_WEAK") == "yes", forced=forced,
+                              registry=registry)
+    return True, [(ident, registry[ident]["backend"], registry[ident]) for ident in ids]
+
+
+def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     name = path.stem
     receipt = STATE / f"{name}.verified"
     task_text = read(path)
@@ -271,12 +358,26 @@ def attempt_locked(path, full, lock_fd, project_fd):
     if output:
         output = repo / Path(output).expanduser()
 
+    hold = read(STATE / f"{name}.hold")
     if (STATE / f"{name}.hold").exists():
+        mark(name, status="paused" if hold.startswith("paused") else "blocked",
+             next_step=hold or "on hold")
         return "waiting"
     dependencies = config.get("REQUIRES", "").split()
     if any(Path(item).name != item for item in dependencies):
         raise ValueError("REQUIRES must list queue task names")
-    if any(not (ROOT / "done" / f"{item}.md").is_file() for item in dependencies):
+    missing = [item for item in dependencies if not (ROOT / "done" / f"{item}.md").is_file()]
+    if missing:
+        failed = [item for item in missing if (ROOT / "failed" / f"{item}.md").is_file()]
+        mark(name, status="blocked" if failed else "waiting",
+             next_step=(f"dependency failed: {', '.join(failed)}" if failed
+                        else f"waiting for: {', '.join(missing)}"))
+        return "waiting"
+    question = config.get("CONFIRM")
+    if question and not (STATE / f"{name}.confirmed").exists():
+        import queue_state
+        queue_state.ask(ROOT, name, question)
+        log(f"{name}: waiting for confirmation: {question}")
         return "waiting"
     category = config.get("CATEGORY")
     context_path = None
@@ -290,53 +391,88 @@ def attempt_locked(path, full, lock_fd, project_fd):
         else:
             category = category or suggested
     override_order = config.get("ORDER") or local_config("AGENT_ORDER", "")
-    order = [target] if target != "auto" else agent_order(override_order or ",".join(AGENTS))
-    allowed_qwen = target == "qwen" or (
-        config.get("LOCAL_OK") == "yes" and config.get("CRITICAL") != "yes")
-    if target == "auto" and not override_order:
-        preferred = {"architecture": "claude", "development": "codex",
-                     "testing": "codex", "routine": "qwen"}.get(category)
-        if preferred in order:
-            order.remove(preferred)
-            order.insert(0, preferred)
-    allowed = ["script"] if deterministic else [
-        a for a in order if agent_enabled(a) and (a != "qwen" or allowed_qwen)]
+    pipeline, allowed = candidates_for(name, config, target, category, override_order, deterministic)
+    import handoff
+    sticky = handoff.forced(ROOT, name) if pipeline else None
+    timeout = config.get("TIMEOUT_MIN", "")
+    if timeout and (not timeout.isdecimal() or not 1 <= int(timeout) <= 1440):
+        raise ValueError("TIMEOUT_MIN must be 1..1440")
+    rules = handoff.parse_rules(config.get("HANDOFF_ON", handoff.DEFAULT_RULES if pipeline else ""))
     if deterministic:
         script = (repo / config.get("SCRIPT", "")).resolve()
         if not script.is_relative_to(repo) or not script.is_file() or not os.access(script, os.X_OK):
             raise ValueError("SCRIPT must name a reviewed executable within REPO")
-    if target == "auto" and local_config("AUTO_SWITCH", "on") == "off":
+    if (target == "auto" or pipeline) and local_config("AUTO_SWITCH", "on") == "off":
         allowed = allowed[:1]
     now = int(time.time())
     failures = STATE / f"{name}.failures"
     eligible = []
-    for candidate in allowed:
-        if number(STATE / f"{candidate}.blocked") > now:
+
+    def argv_for(ident, backend, entry):
+        if deterministic:
+            return [str(script)]
+        if backend == "command":
+            override = os.getenv(f"{ident.upper().replace('-', '_')}_CMD")
+            return shlex.split(override) if override else list(entry.get("argv") or [])
+        options = dict(config)
+        if entry and entry.get("model"):
+            options[{"claude": "CLAUDE_MODEL", "codex": "CODEX_MODEL", "qwen": "QWEN_MODEL"}[backend]] = entry["model"]
+        return command(backend, full, options)
+
+    switch_reason = None
+    for candidate, backend, entry in allowed:
+        if number(STATE / f"{backend}.blocked") > now or number(STATE / f"{candidate}.blocked") > now:
+            if pipeline and candidate == sticky:
+                # The assigned executor is cooling down (possibly because of another
+                # task): switch only when the task's rules allow it, otherwise wait.
+                why = read(STATE / f"{backend}.reason") or read(STATE / f"{candidate}.reason") or "quota"
+                if not rules.get(why):
+                    break
+                switch_reason = f"automatic: {why} reported for {candidate}"
             continue
         if number(STATE / f"{name}.{candidate}.retry") > now:
+            if pipeline and candidate == sticky:
+                # Keep the assigned executor until a switch rule fires.
+                break
             continue
-        argv = [str(script)] if deterministic else command(candidate, full, config)
-        if candidate == "qwen" and not os.getenv("QWEN_CMD"):
+        argv = argv_for(candidate, backend, entry)
+        if not argv:
+            if pipeline and candidate == sticky:
+                switch_reason = f"automatic: {candidate} is not configured"
+            continue
+        options = {"QWEN_MODEL": entry["model"]} if entry and entry.get("model") else None
+        if backend == "qwen" and not os.getenv("QWEN_CMD") and not os.getenv(f"{candidate.upper()}_CMD"):
             if not shutil.which("codex"):
                 continue
-            if not qwen_ready():
+            if not qwen_ready(options):
                 from local_context import ensure
                 try:
                     ensure("model")
                 except (OSError, ValueError, subprocess.SubprocessError):
-                    atomic(STATE / f"{name}.qwen.retry", now + 120)
+                    atomic(STATE / f"{name}.{candidate}.retry", now + 120)
                     continue
-                if not qwen_ready():
+                if not qwen_ready(options):
                     continue
         elif not shutil.which(argv[0]):
+            if pipeline and candidate == sticky:
+                switch_reason = f"automatic: {candidate} CLI unavailable"
             continue
-        eligible.append(candidate)
+        eligible.append((candidate, backend, argv))
         break
 
     attempts = STATE / f"{name}.attempts"
     previous = last_attempt(name, attempts)
-    if not eligible and not (previous and verify):
+    def unavailable():
+        retry_at = [number(STATE / f"{backend}.blocked") for _, backend, _ in allowed] + \
+            [number(STATE / f"{name}.{ident}.retry") for ident, _, _ in allowed]
+        upcoming = [value for value in retry_at if value > now]
+        mark(name, status="waiting",
+             next_step=(f"no executor available; next retry {iso(min(upcoming))}" if upcoming
+                        else "no enabled executor for this role"))
         return "waiting"
+
+    if not eligible and not (previous and verify):
+        return unavailable()
     branch = config.get("BRANCH")
     if branch and git(repo, "branch", "--show-current") != branch:
         git(repo, "check-ref-format", "--branch", branch)
@@ -363,9 +499,11 @@ def attempt_locked(path, full, lock_fd, project_fd):
             print(f"- {name}: {message} {snapshot}", file=stream)
             print(git(repo, "status", "--short"), file=stream)
 
-    def run_attempt(command, attempt_log):
+    fds = tuple(fd for fd in (lock_fd, project_fd, task_fd) if fd is not None)
+
+    def run_attempt(command, attempt_log, limit=None):
         try:
-            return run(command, repo, attempt_log, lock_fd, project_fd)
+            return run(command, repo, attempt_log, *fds, timeout=limit)
         except KeyboardInterrupt:
             record(f"STOP: interrupted; task kept pending; {attempt_log}")
             raise
@@ -376,30 +514,44 @@ def attempt_locked(path, full, lock_fd, project_fd):
         if rc == 0:
             record(f"DONE: recovered verified output from attempt {previous}; {recovered_log}")
             atomic(receipt, hashlib.sha256(task_text.encode()).hexdigest())
+            mark(name, status="done", next_step="—")
             return "done"
     if number(failures) >= MAX_FAILURES:
+        mark(name, status="failed", next_step=f"az-agents runner retry {name}")
         return "failed"
     if not eligible:
-        return "waiting"
-    agent = eligible[0]
+        return unavailable()
+    agent, backend, agent_argv = eligible[0]
+    if pipeline and sticky != agent:
+        if sticky and switch_reason:
+            try:
+                handoff.snapshot(ROOT, repo, name, sticky, agent, switch_reason)
+            except OSError as error:
+                log(f"{name}: handoff snapshot failed ({type(error).__name__})")
+        handoff.assign(ROOT, name, agent)
+        sticky = agent
     attempt = previous + 1
     from skill_kit import render
-    skill_context = "" if deterministic else render(agent, repo, category or "", automatic=config.get("SKILLS") == "auto")
+    skill_context = "" if deterministic or backend == "command" else render(
+        backend, repo, category or "", automatic=config.get("SKILLS") == "auto")
     atomic(attempts, attempt)
     logfile = LOGS / f"{name}.{agent}.{attempt}.log"
     heartbeat("running", task=name, project=str(repo), agent=agent, attempt=attempt,
               stage=config.get("STAGE", name), started_at=int(time.time()), log=str(logfile), context=context_path)
+    mark(name, status="running", executor=agent, attempt=attempt, role=config.get("ROLE"),
+         started_at=iso(time.time()), log=str(logfile),
+         next_step=f"{agent} attempt {attempt} in progress")
     log(f"{name}: {agent}, attempt {attempt}, {repo}")
     if context_path:
         log(f"{name}: local advisory context {context_path}")
     remote = "Do not push or alter remote state."
     never = "Never change visibility or permissions, rewrite history, deploy, or expose secrets."
-    if full and agent in ("claude", "codex") and config.get("REMOTE") == "private":
+    if full and backend in ("claude", "codex") and config.get("REMOTE") == "private":
         remote = (
             "You may perform only the operator-approved operations on explicitly named private "
             "repositories in this task, after verifying access, privacy, licenses and required checks."
         )
-    elif full and agent in ("claude", "codex") and config.get("REMOTE") == "approved":
+    elif full and backend in ("claude", "codex") and config.get("REMOTE") == "approved":
         # Owner-approved publication: only the operations the task names and DECISIONS.md records.
         remote = (
             "You may perform only the owner-approved remote operations that this task lists and that "
@@ -417,12 +569,20 @@ def attempt_locked(path, full, lock_fd, project_fd):
         f"{remote} {never} "
         f"{result_requirement}Use defensive static review and existing functional tests only.\n\n" + prompt
     )
+    snapshot_file = az / f"{name}.handoff.md"
+    if snapshot_file.is_file():
+        full_prompt = (f"A previous executor handed this task over. Read {snapshot_file} first "
+                       "and continue from its next step.\n\n") + full_prompt
     if skill_context:
         full_prompt += "\n\nOptional project guidance:\n" + skill_context
-    invocation = argv if deterministic else argv + [full_prompt]
-    rc, tail = run_attempt(invocation, logfile)
+    invocation = agent_argv if deterministic else agent_argv + [full_prompt]
+    if output and output.is_relative_to(az):
+        output.parent.mkdir(parents=True, exist_ok=True)
+    rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None)
     now = int(time.time())
-    if deterministic:
+    if rc == 124 and tail and tail[-1] == "AZ_RUNNER_TIMEOUT":
+        kind, retry, reset = "timeout", now + POLL, None
+    elif deterministic:
         kind, retry, reset = ("execution", now + POLL, None) if rc else ("ok", 0, None)
     else:
         kind, retry, reset = classify(tail, rc, now, include_reset=True)
@@ -434,19 +594,42 @@ def attempt_locked(path, full, lock_fd, project_fd):
             if rc:
                 kind = "verification"
     if kind == "ok" and not deterministic:
-        atomic(STATE / f"{agent}.available", int(time.time()))
-        (STATE / f"{agent}.reason").unlink(missing_ok=True)
-        (STATE / f"{agent}.blocked").unlink(missing_ok=True)
+        for key in {agent, backend}:
+            atomic(STATE / f"{key}.available", int(time.time()))
+            (STATE / f"{key}.reason").unlink(missing_ok=True)
+            (STATE / f"{key}.blocked").unlink(missing_ok=True)
     if kind == "ok":
         record(f"DONE: {agent}; completion checks passed; {logfile}")
         atomic(receipt, hashlib.sha256(task_text.encode()).hexdigest())
+        mark(name, status="done", executor=agent, attempt=attempt, finished_at=iso(time.time()),
+             next_step="—")
         return "done"
+    executor_failures = STATE / f"{name}.{agent}.failures"
     if not deterministic and kind in ("quota", "auth", "network"):
-        observe(agent, kind, retry, reset)
+        observe(backend if backend in AGENTS else agent, kind, retry, reset)
     else:
         atomic(failures, number(failures) + 1)
+        atomic(executor_failures, number(executor_failures) + 1)
         atomic(STATE / f"{name}.{agent}.retry", retry or int(time.time()) + POLL)
     record(f"STOP: {agent}; {kind}; rc={rc}; {logfile}")
+    next_step = f"retry with {agent} after {iso(retry or now + POLL)}"
+    if pipeline and handoff.should_switch(rules, kind, number(executor_failures)):
+        others = [ident for ident, other_backend, _ in allowed if ident != agent]
+        ready = [ident for ident in others
+                 if number(STATE / f"{dict((i, b) for i, b, _ in allowed)[ident]}.blocked") <= now]
+        target = (ready or others or [None])[0]
+        reason = f"automatic: {kind}" + (f" after {number(executor_failures)} failures"
+                                         if kind in ("execution", "verification") else "")
+        try:
+            handoff.snapshot(ROOT, repo, name, agent, target, reason)
+        except OSError as error:
+            log(f"{name}: handoff snapshot failed ({type(error).__name__})")
+        if target:
+            handoff.assign(ROOT, name, target)
+            next_step = f"handed over to {target} ({reason})"
+        else:
+            next_step = f"no other executor; retry with {agent} ({reason})"
+    mark(name, status="waiting", executor=agent, attempt=attempt, last_result=kind, next_step=next_step)
     return "retry"
 
 
@@ -509,7 +692,16 @@ def snapshot():
         "queue": {folder: sorted(path.stem for path in (ROOT / folder).glob("*.md"))
                   for folder in ("pending", "done", "failed")},
         "agents": agents,
+        "tasks": task_states(),
     }
+
+
+def task_states():
+    try:
+        import queue_state
+        return queue_state.load(ROOT)["tasks"]
+    except (OSError, ValueError):
+        return {}
 
 
 def status():
@@ -608,13 +800,20 @@ def main():
             if not src.is_file() or dst.exists():
                 parser.error("task must exist only in failed")
             for name in (f"{args.task}.failures", f"{args.task}.verified",
-                         *(f"{args.task}.{a}.retry" for a in (*AGENTS, "script"))):
+                         *(f"{args.task}.{a}.{kind}" for a in known_agents()
+                           for kind in ("retry", "failures"))):
                 (STATE / name).unlink(missing_ok=True)
             src.rename(dst)
+            mark(args.task, status="pending", next_step="retry requested")
             return 0
         try:
             while True:
-                pending = sorted((ROOT / "pending").glob("*.md"))
+                pending = list((ROOT / "pending").glob("*.md"))
+                try:
+                    import queue_state
+                    pending.sort(key=queue_state.sort_key(ROOT))
+                except (OSError, ValueError, TypeError):
+                    pending.sort()
                 if args.task:
                     pending = [p for p in pending if p.stem == args.task]
                 if paused() or not pending:
