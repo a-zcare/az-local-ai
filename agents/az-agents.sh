@@ -14,6 +14,12 @@
 #   az-agents stop-all|resume-all       save or restore queues and local services
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
 #   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
+#   az-agents plan --text T|--file F [--repo DIR] [--no-model] [--yes]  request -> confirmed queue
+#   az-agents queue list|show|edit|move|priority|remove|pause|resume [TASK]
+#   az-agents handoff TASK --to EXECUTOR [--reason T] [--next T]   one executor per task
+#   az-agents scenario list|show|run|save [NAME]   stage pipelines (scenarios/*.yaml)
+#   az-agents executors list|set ID key=value      model registry, roles, priority
+#   az-agents inbox list|answer TASK yes|no        questions waiting for confirmation
 set -uo pipefail
 
 CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/az-agents"
@@ -247,6 +253,10 @@ unset ANTHROPIC_API_KEY ANTHROPIC_AUTH_TOKEN OPENAI_API_KEY OPENAI_BASE_URL ANTH
 if [[ "$sub" == stop-all || "$sub" == resume-all ]]; then
   exec python3 "$CENTER_ROOT/agents/session.py" "$sub" "${raw_args[@]}"
 fi
+case "$sub" in
+  plan|queue|handoff|scenario|executors|inbox)
+    exec python3 "$CENTER_ROOT/agents/pipelines.py" "$sub" "${raw_args[@]}" ;;
+esac
 if [[ "$sub" == runner ]]; then
     case "${raw_args[0]:-}" in
       status) exec python3 "$RUNNER" --status ;;
@@ -308,5 +318,5 @@ case $sub in
   local)  cmd_local "${POS[0]:-status}" ;;
   reorg)  cmd_reorg "${POS[0]:-}" ;;
   config) cat "$CONF" ;;
-  *)      sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

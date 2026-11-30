@@ -1,0 +1,33 @@
+# Ревью: статический обзор → аудит → отчёт
+name: review
+title: Ревью
+description: Обзор изменений без правок кода, аудит и отчёт.
+stages:
+  - id: review
+    title: Ревью изменений
+    role: analysis
+    executor: claude
+    fallback: [codex]
+    switch_on: [quota, "failures:2", timeout]
+    timeout_min: 60
+    prompt: |
+      Review the current branch against its base for correctness, security and tests.
+      Do not change code. List findings with file and line.
+    acceptance: [Findings list with file and line, or an explicit "no findings".]
+  - id: audit
+    title: Сверка и аудит
+    role: audit
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota, "failures:2"]
+    prompt: |
+      Check each finding against the code and existing tests; mark confirmed or rejected.
+    acceptance: [Every finding is confirmed or rejected with a reason.]
+  - id: report
+    title: Отчёт ревью
+    role: report
+    executor: auto
+    switch_on: [quota]
+    prompt: |
+      Write the review report with confirmed findings first.
+    acceptance: [Review report is written.]

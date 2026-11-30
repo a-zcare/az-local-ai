@@ -1,0 +1,30 @@
+# Изображения: описание → генерация в локальном ComfyUI → проверка
+name: images
+title: Изображения
+description: Подготовить промпты, сгенерировать локально и проверить результат.
+stages:
+  - id: brief
+    title: Описание и промпты
+    role: analysis
+    executor: auto
+    switch_on: [quota]
+    prompt: |
+      Write image prompts, sizes and file names for the request into the stage result.
+    acceptance: [Prompts, sizes and file names are listed.]
+  - id: generate
+    title: Генерация
+    role: images
+    executor: comfyui
+    confirm: "Промпты готовы. Запустить генерацию в локальном ComfyUI?"
+    prompt: |
+      Generate the images from the brief with the local ComfyUI and save them in the repository.
+    acceptance: [Images exist at the listed paths.]
+  - id: check
+    title: Проверка
+    role: audit
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota]
+    prompt: |
+      Check that every listed image exists with the requested size and record the result.
+    acceptance: [Every image is checked.]

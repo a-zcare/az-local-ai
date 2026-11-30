@@ -1,0 +1,43 @@
+# Исправление ошибки: воспроизведение → исправление → регрессионные тесты → отчёт
+name: bugfix
+title: Исправление ошибки
+description: Воспроизвести, исправить с тестом, проверить и описать.
+stages:
+  - id: reproduce
+    title: Воспроизведение и причина
+    role: analysis
+    executor: claude
+    fallback: [codex]
+    switch_on: [quota, "failures:2", timeout]
+    timeout_min: 45
+    prompt: |
+      Reproduce the bug with the smallest possible test or command and find the root cause.
+      Do not fix it yet.
+    acceptance: [Reproduction steps and root cause are written.]
+  - id: fix
+    title: Исправление с тестом
+    role: coding
+    executor: codex
+    fallback: [claude]
+    switch_on: [quota, "failures:2", timeout]
+    timeout_min: 90
+    prompt: |
+      Add a failing regression test, fix the root cause, make the test pass and commit.
+    acceptance: [Regression test fails before and passes after the fix.]
+  - id: tests
+    title: Регрессионная проверка
+    role: tests
+    executor: auto
+    fallback: [codex]
+    switch_on: [quota, "failures:2"]
+    prompt: |
+      Run the full existing test suites and record the results.
+    acceptance: [Full test results are recorded.]
+  - id: report
+    title: Отчёт
+    role: report
+    executor: auto
+    switch_on: [quota]
+    prompt: |
+      Describe the cause, the fix, the tests and the rollback.
+    acceptance: [Report describes cause, fix, tests and rollback.]

@@ -74,6 +74,100 @@ WSL or Windows restart. The runner rechecks interrupted attempts with a
 configured verifier. Use a verifier that can distinguish fresh, complete work
 from an already present output file.
 
+### Планы, исполнители, передача и сценарии
+
+Очередь можно собрать из одного запроса или списка задач. План строит модель
+с ролью `analysis` (по умолчанию Claude, при лимите — Codex) в пустой папке и без
+права правок. Runner проверяет план: уникальные id, известные роли и исполнители,
+критерии готовности, отсутствие циклов в зависимостях, запрет критичных задач для
+локальной модели без `--allow-weak`. План показывается целиком (включая каждый
+`VERIFY`, который будет выполнен локально) и попадает в `pending/` только после
+подтверждения.
+
+```bash
+az-agents plan --text "Добавить форму входа с тестами" --repo ~/work/app
+az-agents plan --file tasks.md --repo ~/work/app --no-model --yes   # одна задача на строку списка
+az-agents plan list | show ID | confirm ID | discard ID
+```
+
+Черновики хранятся в `RUNNER_HOME/plans/*.json`. Подзадачи становятся отдельными
+задачами `ЗАДАЧА--подзадача`, которые идут по порядку; родительская задача ждёт их
+и проверяет результат. Каждая задача пишет итог в `.az/results/<задача>.md`
+рабочей папки (`.az/` исключён из Git).
+
+```bash
+az-agents queue list [--json]               # порядок, статус, приоритет, исполнитель, следующий шаг
+az-agents queue show TASK
+az-agents queue edit TASK [--set KEY=VALUE]  # без --set открывает $EDITOR; циклы REQUIRES отклоняются
+az-agents queue move TASK --before|--after OTHER | --first | --last
+az-agents queue priority TASK 1..5           # 1 — первой среди готовых
+az-agents queue remove TASK [--force]        # переносит файл в RUNNER_HOME/removed/
+az-agents queue pause|resume TASK
+```
+
+Состояние очереди — `state/queue-state.json`: для каждой задачи статус
+(`pending`, `running`, `waiting`, `paused`, `blocked`, `done`, `failed`), исполнитель,
+попытка, время и следующий шаг. Runner и CLI обновляют файл атомарно под блокировкой.
+Приоритет и ручной порядок хранятся там же; без этого файла порядок — по имени, как раньше.
+
+**Исполнители.** Реестр `az-agents executors list` содержит `claude`, `codex`,
+`qwen` (локальная модель через Ollama), `comfyui` (изображения) и `deepseek`.
+У каждого есть приоритет (меньше — раньше), роли (`analysis`, `coding`, `images`,
+`audit`, `tests`, `report`) и порядок переключения. Изменения пишутся в
+`~/.config/az-agents/executors.json`:
+
+```bash
+az-agents executors set codex priority=0
+az-agents executors set qwen model=qwen3.5:9b
+az-agents executors set comfyui 'argv=["/path/to/approved-comfy-script"]'
+```
+
+DeepSeek платный и выключен: он используется только после `enabled=true`, `argv`
+и `ALLOW_PAID=on` в `~/.config/az-agents/config`. Локальная текстовая модель берёт
+только роли `audit` и `tests`; критичная задача уходит ей только с `ALLOW_WEAK=yes`
+или при явном `EXECUTOR=qwen`. ComfyUI запускается только после настройки `argv`.
+
+Заголовки задачи (все необязательны; без `ROLE`/`EXECUTOR` задача выполняется
+прежним способом):
+
+```text
+ROLE=coding                  # AUTO-выбор исполнителя по роли и приоритету
+EXECUTOR=codex               # или назначить вручную (auto по умолчанию)
+FALLBACK=claude              # запасные исполнители этапа
+HANDOFF_ON=quota,failures:2,timeout   # правила автоматической передачи (это значение по умолчанию)
+TIMEOUT_MIN=90               # прервать попытку и применить правило timeout
+CONFIRM=Запустить тесты?     # перед стартом задать вопрос во «входящие решения»
+```
+
+**Передача.** `az-agents handoff TASK --to codex [--reason T] [--next T]` и обратно
+`--to claude`. Перед передачей runner пишет снимок `.az/<задача>.handoff.md`:
+DONE-шаги из журнала, изменённые файлы, `git diff --stat`, результаты проверок и
+следующий шаг, и добавляет строку `HANDOFF:` в журнал и `.az/HANDOFF.md`. Новый
+исполнитель получает указание прочитать снимок. Автоматическая передача
+срабатывает по `HANDOFF_ON`: лимит, N ошибок подряд у исполнителя, таймаут.
+Назначенный исполнитель закреплён за задачей (`state/<задача>.executor`) до
+следующего правила или ручной передачи. Задачу держит блокировка
+`state/task-*.lock`: пока идёт попытка, второй исполнитель и `handoff` её не получат.
+
+**Сценарии.** `az-agents scenario list|show|run|save`. Встроенные:
+`feature` (Разработка функции), `bugfix` (Исправление ошибки), `review` (Ревью),
+`docs` (Документация), `images` (Изображения) в `agents/scenarios/*.yaml`;
+сохранённые — в `RUNNER_HOME/scenarios/` и имеют приоритет по имени.
+
+```bash
+az-agents scenario run feature --text "Поиск по заметкам" --repo ~/work/app
+az-agents scenario save my-feature --from feature    # копия для правки
+az-agents scenario save my-feature --file my.yaml
+az-agents inbox list                                  # вопросы этапов с confirm
+az-agents inbox answer TASK yes|no
+```
+
+Этап сценария: `id`, `title`, `role`, `executor`, `fallback`, `switch_on`,
+`timeout_min`, `confirm`, `prompt`, `acceptance`, `verify`, `critical`, `priority`.
+Файлы читает встроенный парсер подмножества YAML (без якорей, тегов и flow-словарей),
+сторонние пакеты не нужны. Этап с `confirm` останавливается со статусом `blocked`,
+пока пользователь не ответит; вопрос виден в `inbox`, в `--status-json` и в причинах hold.
+
 ### AI Skills / Agent Kit
 
 Agent Kit combines skills from several sources (skill sets) plus your own
