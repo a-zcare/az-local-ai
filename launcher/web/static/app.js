@@ -278,7 +278,8 @@ function runnerChip(runner) {
   if (runner.started_at) parts.push(elapsedText(runner.started_at));
   const holds = Object.entries(runner.holds || {}).map(([name, why]) => `${name}: ${why}`);
   const title = [parts.join(" · "), t("runner.queue", runner.counts), runner.project, ...holds].filter(Boolean).join("\n");
-  return chip(cls, parts[0], title);
+  const label = runner.agent && runner.task ? `${runner.task} · ${runner.agent}` : parts[0];
+  return chip(cls, label, title);
 }
 
 function renderSessionControls() {
@@ -343,6 +344,7 @@ async function refreshStatus() {
   if ($("home-overview")) $("home-overview").replaceChildren(...overviewCards());
   if ($("home-events")) $("home-events").replaceChildren(...eventRows());
   updateParityStatus();
+  updateRunnerStatus();
   updateMediaStatus();
 }
 
@@ -451,13 +453,14 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id] ? views[id]() : stubView(id);
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));
   $("section-body").replaceChildren(...view);
   document.body.dataset.section = id;
   updateParityStatus();
+  updateRunnerStatus();
   updateMediaStatus();
 }
 

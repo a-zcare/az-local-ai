@@ -331,6 +331,8 @@ class Translations(unittest.TestCase):
         used = set(re.findall(r'data-i18n="([\w.]+)"', (STATIC / "index.html").read_text()))
         script = (STATIC / "app.js").read_text() + (STATIC / "settings.js").read_text()
         used |= set(re.findall(r'\bt\("([\w.]+)"', script))
+        runner = (STATIC / "runner.js").read_text()
+        used |= {f"runnerWindow.{key}" for key in re.findall(r'\brw\("([\w.]+)"', runner)}
         sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))
         used |= {f"nav.{name}" for name in sections}
         used |= {f"stub.{name}" for name in sections if name != "home"}

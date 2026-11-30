@@ -261,34 +261,6 @@ function agentsView() {
   ];
 }
 
-function runnerView() {
-  const runner = el("select", { id: "parity-runner", onchange: () => updateParityStatus() });
-  const task = el("input", { id: "parity-retry", type: "text", list: "parity-failed" });
-  const failed = el("datalist", { id: "parity-failed" });
-  const runnerButton = (action) => actionButton(`runner.${action}`, (event) => {
-    if (!runner.value) return;
-    if (action === "stop" && !window.confirm(p("runner.stopConfirm"))) return;
-    const selected = runner.value;
-    return perform("runner", action, { runner: selected, task: task.value }, event.currentTarget, (result) => {
-      if (!runner.isConnected || runner.value !== selected || !result.queue?.failed) return;
-      failed.replaceChildren(...result.queue.failed.map((name) => el("option", { value: name })));
-      $("parity-extra").append(el("dl", { class: "parity-queue" },
-        ...["pending", "done", "failed"].flatMap((kind) => [
-          el("dt", { text: p(`runner.${kind}`) }),
-          el("dd", { text: result.queue[kind].join(", ") || "—" }),
-        ])));
-    });
-  }, { "data-runner-action": action, class: action === "stop" ? "btn danger" : "btn" });
-  return [
-    card("queueLogs", inputField("runner.choose", runner),
-      el("p", { id: "parity-runner-state", class: "muted" }),
-      actions(...["start", "details", "pause", "resume", "detach", "open-pending", "open-logs"].map(runnerButton)),
-      el("div", { class: "parity-setting" }, inputField("runner.failed", task), failed, runnerButton("retry")),
-      dangerZone(runnerButton("stop"))),
-    reportBox(),
-  ];
-}
-
 function suggestedSkillName(value) {
   const leaf = value.replace(/[\\/]+$/, "").split(/[\\/:]/).pop();
   return leaf.toLowerCase().replace(/\.git$/, "").replace(/[^a-z0-9-]+/g, "-")
@@ -364,28 +336,7 @@ function updateParityStatus() {
   const local = $("parity-local-toggle");
   if (local) local.textContent = p("localState", { state: p(state.status.local_ai === "on" ? "on" : "off") });
 
-  const runner = $("parity-runner");
-  if (runner) {
-    const list = state.status.runners;
-    const selected = list.find((item) => item.home === runner.value) || list[0];
-    const previous = [...runner.options].map((option) => option.value);
-    if (JSON.stringify(previous) !== JSON.stringify(list.map((item) => item.home))) {
-      runner.replaceChildren(...list.map((item) =>
-        el("option", { value: item.home, text: item.name, selected: item === selected })));
-    }
-    $("parity-runner-state").textContent = selected ?
-      `${t(`runner.${selected.status}`)} · ${t("runner.queue", selected.counts)}` : t("status.noRunners");
-    const failed = $("parity-failed");
-    if (failed.dataset.runner !== runner.value) {
-      failed.dataset.runner = runner.value;
-      failed.replaceChildren();
-      $("parity-retry").value = "";
-    }
-    runner.disabled = !selected;
-    document.querySelectorAll("[data-runner-action]").forEach((button) => {
-      if ($("parity-result").getAttribute("aria-busy") !== "true") button.disabled = !selected;
-    });
-  }
+
 }
 
-const parityViews = { agents: agentsView, services: servicesView, runner: runnerView, skills: skillsView, accounts: accountsView };
+const parityViews = { agents: agentsView, services: servicesView, skills: skillsView, accounts: accountsView };

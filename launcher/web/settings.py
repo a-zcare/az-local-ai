@@ -15,6 +15,8 @@ LIBRARY_FIELDS = {
     "templates": {"name": 120, "description": 2000, "prompt": 8000, "role": 36, "format": 36},
     "formats": {"name": 120, "instructions": 8000},
 }
+TEMPLATE_CHOICES = {"roles", "skills", "agents", "formats"}
+TEMPLATE_TEXT = {"goal": 6000, "title": 160, "executor_role": 32}
 ID = re.compile(r"[a-zA-Z0-9_-]{1,36}")
 
 
@@ -94,8 +96,13 @@ def edit_library(current, patch):
         entries.pop(item_id, None)
     else:
         fields = LIBRARY_FIELDS[collection]
-        if not isinstance(values, dict) or set(values) != set(fields):
+        optional = {"runner"} if collection == "templates" else set()
+        if not isinstance(values, dict) or not set(fields) <= set(values) <= set(fields) | optional:
             raise ValueError("Invalid item fields.")
+        runner = values.get("runner", entries.get(item_id, {}).get("runner"))
+        if collection == "templates" and runner is not None:
+            validate_template_runner(runner)
+            values = values | {"runner": runner}
         for key, limit in fields.items():
             value = values[key]
             if key == "skills":
@@ -114,3 +121,15 @@ def edit_library(current, patch):
             or any(item["role"] not in roles for item in edited["templates"])):
         raise ValueError("A role or template still references this item, or the selected reference is unavailable.")
     return edited
+
+
+def validate_template_runner(data):
+    if not isinstance(data, dict) or not data.keys() <= TEMPLATE_CHOICES | TEMPLATE_TEXT.keys():
+        raise ValueError("Invalid Runner template.")
+    for key, value in data.items():
+        if key in TEMPLATE_CHOICES:
+            if (not isinstance(value, list) or len(value) > 100
+                    or any(not isinstance(item, str) or len(item) > 120 for item in value)):
+                raise ValueError(f"Invalid template {key}.")
+        elif not isinstance(value, str) or len(value) > TEMPLATE_TEXT[key]:
+            raise ValueError(f"Invalid template {key}.")

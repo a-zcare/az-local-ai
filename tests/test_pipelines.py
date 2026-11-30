@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 AGENTS = ROOT / "agents"
@@ -19,6 +20,7 @@ import handoff  # noqa: E402
 import miniyaml  # noqa: E402
 import planner  # noqa: E402
 import queue_state  # noqa: E402
+import runner_window  # noqa: E402
 
 STUB = r'''
 import os, re, sys
@@ -126,6 +128,63 @@ class Base(unittest.TestCase):
 
     def called(self):
         return self.calls.read_text().split() if self.calls.exists() else []
+
+
+class RunnerWindowTests(Base):
+    def test_wizard_renders_and_enqueues_the_reviewed_bytes(self):
+        self.enqueue("dependency")
+        data = {"id": "task-fixture", "folder": str(self.repo), "title": "Review docs",
+                "prompt": "Review the README", "goal": "Record findings", "requires": ["dependency"],
+                "agents": ["codex", "claude"], "executor_role": "coding", "formats": ["lv", "checks"],
+                "verify": "git diff --check", "permissions": "safe"}
+        with patch.object(runner_window, "ROOT", self.queue):
+            draft = runner_window.task_preview(data)
+            self.assertFalse((self.queue / "pending/task-fixture.md").exists())
+            with self.assertRaisesRegex(ValueError, "Preview it again"):
+                runner_window.add_task(data | {"digest": draft["digest"], "verify": "git status"})
+            payload = data | {"digest": draft["digest"]}
+            self.assertEqual(runner_window.add_task(payload), {"task": "task-fixture", "folder": "pending"})
+            self.assertEqual(runner_window.add_task(payload), {"task": "task-fixture", "folder": "pending"})
+        text = (self.queue / "pending/task-fixture.md").read_text()
+        self.assertEqual(text, draft["text"])
+        for expected in ("REMOTE=local", "EXECUTOR=codex", "FALLBACK=claude", "EXECUTOR_LIST_ONLY=yes",
+                         "REQUIRES=dependency", "Write in Latvian."):
+            self.assertIn(expected, text)
+
+    def test_wizard_rejects_invalid_dependencies_and_format_combinations(self):
+        data = {"id": "task-fixture", "folder": str(self.repo), "prompt": "Work", "goal": "Done"}
+        with patch.object(runner_window, "ROOT", self.queue):
+            with self.assertRaisesRegex(ValueError, "dependency"):
+                runner_window.task_preview(data | {"requires": ["missing"]})
+            with self.assertRaisesRegex(ValueError, "one response"):
+                runner_window.task_preview(data | {"formats": ["en", "ru"]})
+            with self.assertRaisesRegex(ValueError, "Invalid verify"):
+                runner_window.task_preview(data | {"verify": "true\nREMOTE=approved"})
+
+    def test_statistics_use_observed_events_and_keep_failed_retries(self):
+        from datetime import datetime, timedelta
+        start = datetime.now().astimezone().replace(microsecond=0)
+        logs = self.queue / "logs"
+        logs.mkdir()
+        events = [
+            (0, {"kind": "completed", "task": "task-one", "outcome": "failed"}),
+            (0, {"kind": "limit", "agent": "claude", "retry_at": start.isoformat(), "seconds": 30}),
+            (42, {"kind": "available", "agent": "claude"}),
+            (42, {"kind": "attempt", "task": "task-one", "agent": "claude", "seconds": 4}),
+            (42, {"kind": "completed", "task": "task-one", "outcome": "done"}),
+            (42, {"kind": "cost", "agent": "configured", "currency": "USD", "amount": "0.002"}),
+            (42, {"kind": "cost", "agent": "configured", "currency": "USD", "amount": "0.003"}),
+        ]
+        (logs / "runner.log").write_text("".join(
+            f"[{(start + timedelta(seconds=seconds)).isoformat()}] AZ_EVENT {json.dumps(event)}\n"
+            for seconds, event in events))
+        with patch.object(runner_window, "ROOT", self.queue):
+            data = runner_window.statistics()
+        self.assertEqual(sum(day["done"] for day in data["days"]), 1)
+        self.assertEqual(sum(day["failed"] for day in data["days"]), 1)
+        self.assertEqual(data["task_seconds"], {"task-one": 4})
+        self.assertEqual(data["limits"][0]["waited_seconds"], 42)
+        self.assertEqual(data["costs"], [{"agent": "configured", "currency": "USD", "amount": "0.005"}])
 
 
 class PlanTests(Base):

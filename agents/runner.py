@@ -247,6 +247,13 @@ def log(message):
         print(line, file=stream)
 
 
+def log_event(kind, **fields):
+    try:
+        log("AZ_EVENT " + json.dumps({"kind": kind, **fields}, ensure_ascii=False, separators=(",", ":")))
+    except OSError as error:
+        print(f"runner log: {error}", file=sys.stderr)
+
+
 def task_attempt(path, full, lock_fd):
     header = read(path).partition("\n\n")[0]
     project = next((line.removeprefix("REPO=") for line in header.splitlines() if line.startswith("REPO=")), "")
@@ -332,7 +339,7 @@ def candidates_for(name, config, target, category, override_order, deterministic
     ids = executors.order_for(role, executor, [part.strip() for part in fallback],
                               critical=config.get("CRITICAL") == "yes",
                               allow_weak=config.get("ALLOW_WEAK") == "yes", forced=forced,
-                              registry=registry)
+                              registry=registry, listed_only=config.get("EXECUTOR_LIST_ONLY") == "yes")
     return True, [(ident, registry[ident]["backend"], registry[ident]) for ident in ids]
 
 
@@ -344,6 +351,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         return "done"
     header, _, prompt = task_text.partition("\n\n")
     config = dict(line.split("=", 1) for line in header.splitlines() if "=" in line)
+    if config.get("REMOTE") == "local":
+        full = False
     repo = Path(config.get("REPO", "")).expanduser().resolve()
     target = config.get("AGENT", "auto")
     output = config.get("OUTPUT")
@@ -532,8 +541,10 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
         sticky = agent
     attempt = previous + 1
     from skill_kit import render
-    skill_context = "" if deterministic or backend == "command" else render(
-        backend, repo, category or "", automatic=config.get("SKILLS") == "auto")
+    skill_names = config["SKILL_NAMES"].split(",") if config.get("SKILL_NAMES") else None
+    skill_context = "" if deterministic or (backend == "command" and skill_names is None) else render(
+        "codex" if backend == "command" else backend, repo, category or "", names=skill_names,
+        automatic=config.get("SKILLS") == "auto")
     atomic(attempts, attempt)
     logfile = LOGS / f"{name}.{agent}.{attempt}.log"
     heartbeat("running", task=name, project=str(repo), agent=agent, attempt=attempt,
@@ -578,6 +589,7 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     invocation = agent_argv if deterministic else agent_argv + [full_prompt]
     if output and output.is_relative_to(az):
         output.parent.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
     rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None)
     now = int(time.time())
     if rc == 124 and tail and tail[-1] == "AZ_RUNNER_TIMEOUT":
@@ -593,8 +605,18 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
             rc, _ = run_attempt(["bash", "-c", verify], LOGS / f"{name}.{attempt}.verify.log")
             if rc:
                 kind = "verification"
+    log_event("attempt", task=name, agent=agent, attempt=attempt, seconds=round(time.monotonic() - started))
+    if entry and entry.get("paid"):
+        # Paid adapters may emit a documented billing receipt. Never infer cost from tokens.
+        for line in reversed(tail):
+            receipt_line = re.fullmatch(r"AZ_RUNNER_COST ([A-Z]{3}) (\d{1,12}(?:\.\d{1,12})?)", line.strip())
+            if receipt_line:
+                log_event("cost", task=name, agent=agent, currency=receipt_line[1], amount=receipt_line[2])
+                break
     if kind == "ok" and not deterministic:
         for key in {agent, backend}:
+            if read(STATE / f"{key}.reason") == "quota":
+                log_event("available", agent=key)
             atomic(STATE / f"{key}.available", int(time.time()))
             (STATE / f"{key}.reason").unlink(missing_ok=True)
             (STATE / f"{key}.blocked").unlink(missing_ok=True)
@@ -636,6 +658,8 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
 def observe(agent, kind, retry, reset):
     atomic(STATE / f"{agent}.reason", kind)
     atomic(STATE / f"{agent}.blocked", retry)
+    if kind == "quota":
+        log_event("limit", agent=agent, retry_at=iso(retry), seconds=max(0, retry - int(time.time())))
     recovery = STATE / f"{agent}.recovery"
     if reset:
         atomic(recovery, reset)
@@ -736,7 +760,28 @@ def status():
                 observed += f"; reported reset {datetime.fromtimestamp(recovery).astimezone().isoformat(timespec='seconds')}"
         print(f"{agent}: {observed}")
 
-def main():
+def retry_task(name):
+    import handoff
+
+    src = ROOT / "failed" / f"{name}.md"
+    dst = ROOT / "pending" / src.name
+    try:
+        with handoff.task_lock(ROOT, name):
+            if not src.is_file() or dst.exists():
+                raise ValueError("Task must exist only in failed.")
+            for item in (f"{name}.failures", f"{name}.verified",
+                         *(f"{name}.{agent}.{kind}" for agent in known_agents()
+                           for kind in ("retry", "failures"))):
+                (STATE / item).unlink(missing_ok=True)
+            src.rename(dst)
+            mark(name, status="pending", next_step="retry requested")
+    except (ValueError, handoff.TaskBusy) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--status", action="store_true")
@@ -747,7 +792,7 @@ def main():
     parser.add_argument("--order", action="store_true")
     parser.add_argument("--observe", nargs=3, metavar=("AGENT", "LOG", "EXIT_CODE"))
     parser.add_argument("action", choices=("pause", "resume", "retry"), nargs="?")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     os.umask(0o077)
     for folder in ("pending", "done", "failed", "state", "logs"):
         (ROOT / folder).mkdir(parents=True, exist_ok=True)
@@ -786,26 +831,16 @@ def main():
         else:
             pause.unlink(missing_ok=True)
         return 0
+    if args.action == "retry":
+        if not args.task or Path(args.task).name != args.task or args.task.startswith("."):
+            parser.error("retry requires --task NAME")
+        return retry_task(args.task)
     with (STATE / "lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             print("Runner already active")
             return 1
-        if args.action == "retry":
-            if not args.task or Path(args.task).name != args.task:
-                parser.error("retry requires --task NAME")
-            src = ROOT / "failed" / (args.task + ".md")
-            dst = ROOT / "pending" / src.name
-            if not src.is_file() or dst.exists():
-                parser.error("task must exist only in failed")
-            for name in (f"{args.task}.failures", f"{args.task}.verified",
-                         *(f"{args.task}.{a}.{kind}" for a in known_agents()
-                           for kind in ("retry", "failures"))):
-                (STATE / name).unlink(missing_ok=True)
-            src.rename(dst)
-            mark(args.task, status="pending", next_step="retry requested")
-            return 0
         try:
             while True:
                 pending = list((ROOT / "pending").glob("*.md"))
@@ -841,6 +876,10 @@ def main():
                             atomic(STATE / f"{path.stem}.hold", "destination already exists")
                             continue
                         path.rename(destination)
+                        if outcome == "failed":
+                            mark(path.stem, status="failed", finished_at=iso(time.time()),
+                                 next_step=f"az-agents runner retry {path.stem}")
+                        log_event("completed", task=path.stem, outcome=outcome)
                         heartbeat(outcome, task=path.stem)
                         if args.task or args.once:
                             return 4 if outcome == "failed" else 0

@@ -12,6 +12,7 @@
 #   az-agents config                    показать настройки
 #   az-agents status [--json]           services, agents, runners and profile as JSON
 #   az-agents stop-all|resume-all       save or restore queues and local services
+#   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
 #   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
 #   az-agents plan --text T|--file F [--repo DIR] [--no-model] [--yes]  request -> confirmed queue
@@ -254,6 +255,7 @@ if [[ "$sub" == stop-all || "$sub" == resume-all ]]; then
   exec python3 "$CENTER_ROOT/agents/session.py" "$sub" "${raw_args[@]}"
 fi
 case "$sub" in
+  runner-window) exec python3 "$CENTER_ROOT/agents/runner_window.py" "${raw_args[@]}" ;;
   plan|queue|handoff|scenario|executors|inbox)
     exec python3 "$CENTER_ROOT/agents/pipelines.py" "$sub" "${raw_args[@]}" ;;
 esac
