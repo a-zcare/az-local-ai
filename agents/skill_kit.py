@@ -191,6 +191,11 @@ def merged(data, include_disabled=False):
             continue
         for name, path in entries.items():
             result.setdefault(name, []).append((source["name"], source, path))
+    bundled = Path(__file__).resolve().parent / "skills/az-center-control/SKILL.md"
+    license_file = bundled.parents[3] / "LICENSE"
+    if bundled.is_file() and license_file.is_file():
+        result.setdefault("az-center-control", []).append(
+            ("AZ AI Center", None, (str(bundled), str(license_file))))
     return result
 
 
@@ -569,8 +574,8 @@ def status(data):
     for name in sorted(everything):
         if name in active:
             winner = active[name][0]
-            skills[name] = {"source": label(winner[1]),
-                            "shadowed": [label(e[1]) for e in active[name][1:]]}
+            skills[name] = {"source": label(winner[1]) if winner[1] else winner[0],
+                            "shadowed": [label(e[1]) if e[1] else e[0] for e in active[name][1:]]}
         else:
             skills[name] = {"source": None, "inactive_in": [label(e[1]) for e in everything[name]]}
     view = {k: v for k, v in data.items() if k not in ("versions",)}

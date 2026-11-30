@@ -58,6 +58,7 @@ function accountsView() {
         perform("accounts", action, {}, event.currentTarget)))),
     el("p", { id: "accounts-note", role: "status", class: "muted" }),
     rows,
+    mcpSettings(),
     reportBox(),
   ];
 }

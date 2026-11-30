@@ -1,7 +1,7 @@
 // AZ AI Center web launcher (no framework, no build step, no external requests).
 "use strict";
 
-const SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
+const SECTIONS = ["home", "chat", "images", "agents", "runner", "schedule", "decisions", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
   .map((id) => ({ id }));
 // Inline stroke icons (24×24) so nothing depends on emoji fonts or external files.
 const ICONS = {
@@ -10,6 +10,8 @@ const ICONS = {
   images: "M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M15.5 8.5h.01",
   agents: "M5 9h14v10H5zM12 5v4M9 13h.01M15 13h.01M9 16h6",
   runner: "M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01",
+  schedule: "M4 6h16v14H4zM4 10h16M8 4v4M16 4v4M12 13v4h3",
+  decisions: "M4 4h16v13H9l-5 4zM8 8h8M8 12h5",
   skills: "M12 3l9 5-9 5-9-5zM3 13l9 5 9-5",
   models: "M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4",
   services: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
@@ -472,7 +474,8 @@ function renderSection() {
   $("section-title").textContent = t(`nav.${id}`);
   $("section-description").textContent = t(`layout.section.${id}`);
   document.title = `${t(`nav.${id}`)} — AZ AI Center`;
-  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView, accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, profiles: () => [profilesView()], updates: updatesView,
+  const views = { home: homeView, settings: settingsView, ...parityViews, runner: runnerView,
+    schedule: () => workView("schedule"), decisions: () => workView("decisions"), accounts: accountsView, models: modelsView, setup: setupView, doctor: doctorView, backups: backupsView, profiles: () => [profilesView()], updates: updatesView,
     chat: () => mediaView("chat"), images: () => mediaView("images") };
   const view = views[id]();
   if (solo) view.push(el("p", {}, el("a", { href: `/#${id}`, target: "_blank", rel: "noopener noreferrer", class: "btn", text: t("solo.back") })));

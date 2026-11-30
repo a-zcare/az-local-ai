@@ -20,9 +20,18 @@ HELP
         exit 0 ;;
     init) exec python3 "$here/init.py" "$stack" ;;
     only-ollama) ;;
-    profile-start)
+    profile-start|service-stop)
         case "${2:-}" in
-            ollama) exec bash "$here/control.sh" only-ollama ;;
+            ollama)
+                [[ $# == 2 ]] || exit 2
+                if [[ "$action" == profile-start ]]; then
+                    exec bash "$here/control.sh" only-ollama
+                fi
+                if systemctl is-active --quiet ollama; then
+                    exec sudo -n systemctl stop ollama
+                fi
+                ! curl -fsS --max-time 2 http://127.0.0.1:11434/api/tags >/dev/null 2>&1
+                exit $? ;;
             qdrant|searxng|open-webui|n8n|comfyui|litellm|mcp) ;;
             *) exit 2 ;;
         esac
@@ -72,7 +81,7 @@ compose() {
         return
     fi
     local -a engine=(docker)
-    if [[ "$action" == profile-start ]]; then
+    if [[ "$action" == profile-start || "$action" == service-stop ]]; then
         engine=(env -u DOCKER_CONTEXT docker --host unix:///var/run/docker.sock)
     fi
     if ! "${engine[@]}" compose version >/dev/null 2>&1 || ! "${engine[@]}" info >/dev/null 2>&1; then
@@ -278,6 +287,14 @@ case "$action" in
             litellm) litellm_start 9>&- ;;
             mcp) mcp_start 9>&- ;;
             *) compose up -d --no-deps --no-recreate --no-build --pull never "$2" ;;
+        esac
+        ;;
+    service-stop)
+        case "$2" in
+            comfyui) comfy_stop ;;
+            litellm) stop_pid litellm/litellm.pid litellm && ! listeners 4000 ;;
+            mcp) stop_pid mcp/mcpo.pid mcpo && ! listeners 8010 ;;
+            *) compose stop -t 20 "$2" ;;
         esac
         ;;
     only-n8n) compose_start n8n ;;

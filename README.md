@@ -130,3 +130,64 @@ Switch from the top bar and see the current profile in the status strip. Create 
 profile or copy a preset to choose services, installed Ollama models, agent order,
 local AI and visible sections. Switching applies to future work and leaves running
 Runner tasks and services in place. [Profile presets and CLI](launcher/web/README.md#profiles)
+
+### Launcher MCP, schedules and incoming decisions
+
+In **Accounts → Launcher MCP**, register Claude Code, Codex or both. Run the
+clients in the same Linux or WSL environment and restart them after registering.
+From a checkout or the new launcher's `current/agents` directory, the equivalent
+is `bash az-agents.sh mcp install --target all` (also `claude` or `codex`).
+An up-to-date `az-agents` on PATH supports the same command. Registration uses
+user scope, saves private backups of existing configs and preserves an existing
+conflicting server entry. Python 3.10 uses the installed Codex CLI to edit TOML.
+Restore the reported backup to undo registration. For a newly created config,
+remove the `az-ai-center` entry to undo registration. The Agent Kit skill is
+`az-center-control`.
+
+The local server runs as `az-agents mcp` over stdio. It exposes status, tasks,
+schedules, decisions, models, services, profiles and Doctor. Model removal, task
+cancellation and decision answers require the boolean `confirm: true` after
+the user explicitly agrees. Cancellation moves a pending task to `removed/`.
+Task details expose queue metadata and omit the prompt. Avoid storing
+credentials in task titles or decision text.
+
+Run **Schedule** to select a Runner and schedule an existing Git worktree,
+prompt and acceptance criteria. Start that Runner from the new launcher so
+it uses the current runtime. One-time schedules accept ISO 8601 timestamps
+with offset. Recurring schedules use five numeric cron fields in UTC
+(minute, hour, day of month, month, day of week; Sunday is 0 or 7). Lists,
+ranges and steps are supported. A running, unpaused Runner queues due
+work on its next poll. After downtime or a long task, a recurring schedule
+queues one missed occurrence, then advances to the next future time. Removing
+a schedule leaves existing queued tasks in place.
+
+```sh
+az-agents task list --json
+az-agents schedule list --json
+printf '%s\n' '{"folder":"/path/to/worktree","prompt":"Review current docs","goal":"Report outdated links","cron":"0 9 * * 1-5"}' |
+  az-agents schedule add --json
+az-agents decisions list --json
+```
+
+The CLI accepts the MCP argument object on stdin and returns JSON. Use
+`task add|list|show|cancel`, `schedule add|list|remove`, or
+`decisions list|answer`. Include `runner` to select a configured queue or
+set `RUNNER_HOME` to use it as the primary queue.
+
+To request an owner decision, an agent adds a unique decision block to the
+queued project's `DECISIONS.md`. Use the actual queue task ID.
+
+```markdown
+## D-123 — Documentation
+- Task: task-example
+- Question: Which language should the quickstart use?
+- Option: English
+- Option: English and Russian
+- Recommendation: English and Russian
+```
+
+The next Runner attempt waits for a choice. Open **Decisions** to select and
+confirm an option. The CLI and MCP answer take `task`, `id`, `revision` from
+the list result, the one-based `option`, and `confirm: true`. The answer is
+written in the decision block and the matching task hold is cleared. Manual
+pauses and unrelated holds stay in effect.

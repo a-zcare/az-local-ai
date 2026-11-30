@@ -19,6 +19,8 @@
 #   az-agents backup list|status|configure|run|verify|restore|prune   Local snapshots (JSON)
 #   az-agents doctor check|fix FIX [--confirmed]|report   Doctor checks, fixes, support ZIP (JSON)
 #   az-agents setup check|install STEP|connect STEP   setup status and terminal plans (JSON)
+#   az-agents task|schedule|decisions ACTION   Launcher control (JSON)
+#   az-agents mcp [install --target claude|codex|all]   Local MCP over stdio
 #   az-agents runner-window ACTION     Runner section commands, JSON on stdin/stdout
 #   az-agents runner pause|resume       pause or resume every runner queue (RUNNER_HOMES)
 #   az-agents ui serve|url|status|stop  new web launcher on 127.0.0.1 with a token
@@ -29,6 +31,21 @@
 #   az-agents executors list|set ID key=value      model registry, roles, priority
 #   az-agents inbox list|answer TASK yes|no        questions waiting for confirmation
 set -uo pipefail
+
+case "${1:-}" in
+  mcp|task|schedule|decisions)
+    export PATH="$PATH:$HOME/.local/bin"
+    script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    center_root="${AZ_CENTER_ROOT:-}"
+    if [[ -z "$center_root" ]]; then
+      if [[ -f "$script_dir/launcher_control.py" ]]; then
+        center_root="$script_dir/.."
+      else
+        center_root="$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")"
+      fi
+    fi
+    exec python3 "$center_root/agents/launcher_control.py" "$@" ;;
+esac
 
 # Launcher updates use the separate web installation and do not load runner settings.
 if [[ "${1:-}" == update ]]; then
@@ -329,5 +346,5 @@ case $sub in
   local)  cmd_local "${POS[0]:-status}" ;;
   reorg)  cmd_reorg "${POS[0]:-}" ;;
   config) cat "$CONF" ;;
-  *)      sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,28p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
