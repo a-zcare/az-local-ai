@@ -33,7 +33,7 @@ multidict==7.2.1
 networkx==3.7
 numpy==2.3.5
 opencv-contrib-python==4.10.0.84
-opt-einsum==3.3.0
+opt-einsum==3.4.0
 packaging==26.4
 paddleocr==3.7.0
 paddlepaddle==3.3.1
