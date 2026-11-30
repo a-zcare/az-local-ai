@@ -1,11 +1,20 @@
 services:
   open-webui:
-    image: ghcr.io/open-webui/open-webui:main
+    image: ghcr.io/open-webui/open-webui@sha256:ff7f7cbb4545aacec2c22d085b2bc406b299c119bd98747421124a1a6c03795f
     network_mode: host
     environment:
       HOST: 127.0.0.1
       PORT: 3001
       OLLAMA_BASE_URL: http://127.0.0.1:11434
+      ENABLE_IMAGE_GENERATION: ${AZ_CHAT_IMAGES:-false}
+      IMAGE_GENERATION_ENGINE: comfyui
+      COMFYUI_BASE_URL: ${AZ_CHAT_COMFYUI_URL:-}
+      IMAGE_GENERATION_MODEL: ${AZ_CHAT_MODEL:-}
+      COMFYUI_WORKFLOW: ${AZ_CHAT_WORKFLOW:-}
+      COMFYUI_WORKFLOW_NODES: ${AZ_CHAT_WORKFLOW_NODES:-}
+      IMAGE_SIZE: 768x768
+      IMAGE_STEPS: "6"
+      ENABLE_IMAGE_PROMPT_GENERATION: "false"
       WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Run az-agents stack init}
     volumes:
       - webui-data:/app/backend/data

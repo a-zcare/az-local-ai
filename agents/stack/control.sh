@@ -13,14 +13,20 @@ case "$action" in
     help|-h|--help)
         cat <<HELP
 az-agents stack init|start|all|restart|stop|status|logs
-az-agents stack only-ollama|only-chat|images-async|only-n8n|only-search|only-qdrant|only-litellm|only-mcp
+az-agents stack only-ollama|only-chat|images-async|images-stop|only-n8n|only-search|only-qdrant|only-litellm|only-mcp
 Stack directory: $stack (configure AZ_STACK_DIR in az-agents config)
 Setup: $install_docs
 HELP
         exit 0 ;;
     init) exec python3 "$here/init.py" "$stack" ;;
     only-ollama) ;;
-    start|all|restart|stop|status|logs|only-chat|images-async|only-n8n|only-search|only-qdrant|only-litellm|only-mcp)
+    session-snapshot|session-stop|session-start)
+        [[ -d "$stack" ]] || { [[ "$action" != session-start || $# == 1 ]]; exit $?; }
+        cd -- "$stack" || exit 1
+        stack="$(pwd -P)"
+        export PATH="$stack/tools-env/bin:$PATH"
+        ;;
+    start|all|restart|stop|status|logs|only-chat|images-async|images-stop|only-n8n|only-search|only-qdrant|only-litellm|only-mcp)
         if [[ ! -d "$stack" ]]; then
             missing "Local AI stack is not installed. Run az-agents stack init in WSL. Setup: $install_docs"
             exit $?
@@ -45,8 +51,12 @@ ollama_start() {
     missing 'Ollama is installed but inactive. Run ollama serve, or sudo systemctl start ollama, in WSL.'
 }
 
+compose_configured() {
+    [[ -f compose.yaml || -f compose.yml || -f docker-compose.yml || -f docker-compose.yaml ]]
+}
+
 compose() {
-    if [[ ! -f compose.yaml && ! -f compose.yml && ! -f docker-compose.yml && ! -f docker-compose.yaml ]]; then
+    if ! compose_configured; then
         missing "Docker services are not configured in $stack. Run az-agents stack init for a new stack. Setup: $install_docs"
         return
     fi
@@ -101,7 +111,7 @@ comfy_start() {
         systemctl --user start local-ai-comfyui.service
     elif [[ -f ComfyUI/main.py && -x ComfyUI/.venv/bin/python ]]; then
         mkdir -p logs || return
-        nohup setsid ComfyUI/.venv/bin/python ComfyUI/main.py --listen 127.0.0.1 --port 8190 \
+        nohup setsid ComfyUI/.venv/bin/python ComfyUI/main.py --listen 127.0.0.1 --port 8190 --lowvram \
             >logs/comfyui.log 2>&1 </dev/null &
         printf '%s\n' "$!" >logs/comfyui.pid
     else
@@ -127,12 +137,79 @@ stop_pid() {
     fi
 }
 
+comfy_stop() {
+    local rc=0
+    if comfy_unit; then systemctl --user stop local-ai-comfyui.service || rc=1; fi
+    stop_pid logs/comfyui.pid main.py || rc=1
+    if (( rc )); then return "$rc"; fi
+    if [[ "${1:-}" == "stack" ]]; then return 0; fi
+    for _ in {1..20}; do
+        listeners 8190 || return 0
+        sleep 0.1
+    done
+    if listeners 8190; then
+        echo 'ComfyUI is still listening on port 8190. Stop it from the terminal or service that started it.' >&2
+        return 1
+    fi
+}
+
+session_snapshot() {
+    local services service
+    if compose_configured; then
+        services=$(compose ps --status running --services) || return
+        while IFS= read -r service; do
+            if [[ -n "$service" ]]; then printf 'compose:%s\n' "$service"; fi
+        done <<<"$services"
+    fi
+    if listeners 8190; then echo 'comfyui'; fi
+    if listeners 4000; then echo 'litellm'; fi
+    if listeners 8010; then echo 'mcp'; fi
+}
+
+session_start() {
+    local service rc=0
+    local -a containers=() native=()
+    for service; do
+        case "$service" in
+            comfyui|litellm|mcp) native+=("$service") ;;
+            compose:*)
+                service="${service#compose:}"
+                [[ "$service" =~ ^[[:alnum:]][[:alnum:]_.-]*$ ]] || return 2
+                containers+=("$service") ;;
+            *) return 2 ;;
+        esac
+    done
+    if (( ${#containers[@]} )); then compose start "${containers[@]}" || return; fi
+    for service in "${native[@]}"; do
+        case "$service" in
+            comfyui) comfy_start 9>&- || rc=1 ;;
+            litellm) litellm_start 9>&- || rc=1 ;;
+            mcp) mcp_start 9>&- || rc=1 ;;
+        esac
+    done
+    return "$rc"
+}
+
+session_stop() {
+    local rc=0 port
+    comfy_stop stack || rc=1
+    stop_pid litellm/litellm.pid litellm || rc=1
+    stop_pid mcp/mcpo.pid mcpo || rc=1
+    if compose_configured; then compose stop -t 20 || rc=1; fi
+    for port in 8190 4000 8010; do
+        if listeners "$port"; then
+            printf 'Port %s is still in use. Stop the unmanaged service or retry after it exits.\n' "$port" >&2
+            rc=1
+        fi
+    done
+    return "$rc"
+}
+
 stop_stack() {
     local rc=0 part=0 model
     local models=("${QWEN_MODEL:-qwen3.5:9b}" bge-m3:latest)
     if [[ ! -f .az-stack ]]; then models+=(qwen3-dev:latest); fi
-    if comfy_unit; then systemctl --user stop local-ai-comfyui.service || rc=1; fi
-    stop_pid logs/comfyui.pid main.py || rc=1
+    comfy_stop stack || rc=1
     stop_pid litellm/litellm.pid litellm || rc=1
     stop_pid mcp/mcpo.pid mcpo || rc=1
     compose stop -t 20 || part=$?
@@ -175,6 +252,9 @@ case "$action" in
             if [[ -r "$file" ]]; then printf '===== %s =====\n' "$file"; tail -n 20 "$file"; fi
         done
         ;;
+    session-snapshot) session_snapshot ;;
+    session-stop) session_stop ;;
+    session-start) shift; session_start "$@" ;;
     stop) stop_stack ;;
     only-ollama) ollama_start ;;
     only-n8n) compose_start n8n ;;
@@ -183,6 +263,7 @@ case "$action" in
     only-mcp) mcp_start 9>&- ;;
     only-litellm) ollama_start && litellm_start 9>&- ;;
     images-async) comfy_start 9>&- ;;
+    images-stop) comfy_stop ;;
     only-chat)
         ollama_start || exit $?
         if [[ -f .az-stack ]]; then

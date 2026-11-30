@@ -1,0 +1,5 @@
+# Optional window and tray on Linux (task 28 verifies them). Without these the launcher opens in the browser.
+# pywebview needs the system WebKitGTK and PyGObject packages, e.g. on Ubuntu: sudo apt install python3-gi gir1.2-webkit2-4.1
+pywebview==6.2.1
+pystray==0.19.5
+pillow==13.0.0

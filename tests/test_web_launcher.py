@@ -1,0 +1,404 @@
+"""API tests for the web launcher (launcher/web/server.py) and its JSON status sources."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+ROOT = Path(__file__).resolve().parents[1]
+SERVER = ROOT / "launcher/web/server.py"
+STATIC = ROOT / "launcher/web/static"
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+OPENER = build_opener(ProxyHandler({}), NoRedirect)
+
+
+class WebLauncherApi(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        base = Path(cls.temp.name)
+        cls.config = base / "config"
+        cls.runners = [base / "runner-a", base / "runner-b"]
+        for home in cls.runners:
+            for folder in ("pending", "done", "failed", "state", "logs"):
+                (home / folder).mkdir(parents=True)
+        (cls.runners[0] / "pending/task-one.md").write_text("REPO=/tmp\n\nx\n")
+        (cls.runners[0] / "done/task-zero.md").write_text("REPO=/tmp\n\nx\n")
+        until = int(time.time()) + 3600
+        (cls.runners[0] / "state/claude.blocked").write_text(str(until))
+        (cls.runners[0] / "state/claude.reason").write_text("quota")
+        (cls.runners[0] / "state/codex.available").write_text(str(int(time.time())))
+        cls.env = dict(os.environ, HOME=str(base), XDG_CONFIG_HOME=str(cls.config),
+                       XDG_STATE_HOME=str(base / "state"), RUNNER_HOME=str(cls.runners[0]),
+                       RUNNER_HOMES=":".join(map(str, cls.runners)), LOCAL_AI="off")
+        models = ["llm-fixture", "embedding-fixture"]
+
+        class OllamaFixture(BaseHTTPRequestHandler):
+            def log_message(self, *_args):
+                pass
+
+            def response(self, data):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps(data).encode())
+
+            def do_GET(self):
+                self.response({"models": [{"name": name} for name in models]})
+
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if self.path == "/api/generate" and body["keep_alive"] == 0:
+                    models.remove(body["model"])
+                self.response({})
+
+        cls.models = models
+        model_server = ThreadingHTTPServer(("127.0.0.1", 0), OllamaFixture)
+        thread = threading.Thread(target=model_server.serve_forever, daemon=True)
+        thread.start()
+        cls.addClassCleanup(model_server.server_close)
+        cls.addClassCleanup(model_server.shutdown)
+        cls.env.update(AZ_STACK_DIR=str(base / "fixture-stack"), AZ_OLLAMA_PORT=str(model_server.server_port))
+        cls.stack = Path(cls.env["AZ_STACK_DIR"])
+        cls.stack.mkdir()
+        (cls.stack / "compose.yaml").touch()
+        bins = base / ".local/bin"
+        bins.mkdir(parents=True)
+        docker = bins / "docker"
+        docker.write_text(
+            '#!/usr/bin/env bash\n'
+            'case "$*" in\n'
+            '  "info"|"compose version") exit 0 ;;\n'
+            '  "compose ps --status running --services") printf "open-webui\\nqdrant\\n" ;;\n'
+            '  "compose stop -t 20") [[ ! -f fail-stop ]] && echo "$*" >> actions.log ;;\n'
+            '  "compose start open-webui qdrant") echo "$*" >> actions.log ;;\n'
+            '  *) exit 2 ;;\n'
+            'esac\n')
+        docker.chmod(0o700)
+        # No native listener from the surrounding host belongs to this fixture.
+        ss = bins / "ss"
+        ss.write_text("#!/usr/bin/env bash\nexit 0\n")
+        ss.chmod(0o700)
+        systemctl = bins / "systemctl"
+        systemctl.write_text("#!/usr/bin/env bash\nexit 1\n")
+        systemctl.chmod(0o700)
+        for key in ("AZ_UI_AGENTS", "TMUX", "TMUX_PANE"):
+            cls.env.pop(key, None)
+        cls.proc = subprocess.Popen([sys.executable, SERVER, "serve", "--port", "0"], env=cls.env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        info_file = cls.config / "az-agents/ui-server.json"
+        for _ in range(100):
+            if info_file.is_file():
+                break
+            time.sleep(0.1)
+        cls.port = json.loads(info_file.read_text())["port"]
+        cls.token = (cls.config / "az-agents/ui-token").read_text().strip()
+        cls.base = f"http://127.0.0.1:{cls.port}"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.proc.terminate()
+        cls.proc.communicate(timeout=10)
+        cls.temp.cleanup()
+
+    def call(self, path, method="GET", body=None, headers=None, auth="bearer"):
+        headers = dict(headers or {})
+        if auth == "bearer":
+            headers["Authorization"] = f"Bearer {self.token}"
+        elif auth == "cookie":
+            headers["Cookie"] = f"az_ui={self.token}"
+        data = None if body is None else json.dumps(body).encode()
+        if data is not None:
+            headers.setdefault("Content-Type", "application/json")
+        request = Request(self.base + path, data=data, method=method, headers=headers)
+        try:
+            with OPENER.open(request, timeout=30) as reply:
+                return reply.status, dict(reply.headers), reply.read()
+        except HTTPError as error:
+            with error:
+                return error.code, dict(error.headers), error.read()
+
+    def test_token_file_is_private_and_random(self):
+        path = self.config / "az-agents/ui-token"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertGreaterEqual(len(self.token), 40)
+
+    def test_listens_only_on_loopback(self):
+        out = subprocess.run(["ss", "-ltnH", f"sport = :{self.port}"], capture_output=True, text=True).stdout
+        addresses = {line.split()[3] for line in out.splitlines() if line.strip()}
+        self.assertEqual(addresses, {f"127.0.0.1:{self.port}"})
+        self.assertNotIn("--host", SERVER.read_text())
+
+    def test_token_required_everywhere_except_health(self):
+        for path in ("/", "/index.html", "/app.js", "/i18n/en.json", "/api/status", "/api/ui"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call(path, auth=None)[0], 401)
+                self.assertEqual(self.call(path, auth=None, headers={"Cookie": "az_ui=wrong"})[0], 401)
+                self.assertEqual(self.call(path, auth=None, headers={"Authorization": "Bearer wrong"})[0], 401)
+        status, _, body = self.call("/api/health", auth=None)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(json.loads(body)), {"ok", "app", "version"})
+
+    def test_sign_in_link_sets_strict_cookie_and_hides_token(self):
+        status, headers, _ = self.call(f"/?token={self.token}&view=runner", auth=None)
+        self.assertEqual(status, 303)
+        self.assertEqual(headers["Location"], "/?view=runner")
+        cookie = headers["Set-Cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, cookie)
+        self.assertEqual(self.call("/?token=wrong", auth=None)[0], 401)
+        self.assertEqual(self.call("/", auth="cookie")[0], 200)
+
+    def test_rejects_foreign_host_header(self):
+        status, _, _ = self.call("/api/status", headers={"Host": f"attacker.example:{self.port}"})
+        self.assertEqual(status, 421)
+
+    def test_security_headers(self):
+        _, headers, _ = self.call("/")
+        self.assertIn("default-src 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(headers["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(headers["Cache-Control"], "no-store")
+
+    def test_static_cannot_escape_root(self):
+        for path in ("/../server.py", "/%2e%2e/server.py", "/i18n/../../server.py"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call(path)[0], 404)
+
+    def test_status_reports_real_runner_data(self):
+        status, _, body = self.call("/api/status")
+        self.assertEqual(status, 200)
+        data = json.loads(body)
+        self.assertEqual([s["port"] for s in data["services"]], [11434, 3001, 8190, 4000, 8010, 6333, 5678, 8888])
+        agents = {agent["id"]: agent for agent in data["agents"]}
+        self.assertEqual(agents["claude"]["state"], "quota")
+        self.assertTrue(agents["claude"]["retry_at"])
+        self.assertEqual(agents["codex"]["state"], "ok")
+        self.assertEqual(agents["qwen"]["state"], "off")
+        self.assertEqual([r["name"] for r in data["runners"]], ["runner-a", "runner-b"])
+        self.assertEqual(data["runners"][0]["counts"], {"pending": 1, "done": 1, "failed": 0})
+        self.assertEqual(data["profile"], {"enabled": False, "active": None})
+
+    def test_ui_settings_validated_and_private(self):
+        self.assertEqual(self.call("/api/ui", "PUT", {"lang": "ru"})[0], 401, "custom header required")
+        cross = {"X-AZ-UI": "1", "Origin": "http://evil.example"}
+        self.assertEqual(self.call("/api/ui", "PUT", {"lang": "ru"}, cross)[0], 401)
+        self.assertEqual(self.call("/api/ui", "PUT", {"lang": "ru"}, {"X-AZ-UI": "1"}, auth=None)[0], 401)
+        for bad in ({"lang": "de"}, {"theme": "pink"}, {"scale": 5}, {"scale": True}, {"other": 1}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.call("/api/ui", "PUT", bad, {"X-AZ-UI": "1"})[0], 400)
+        good = {"lang": "ru", "theme": "light", "scale": 1.5}
+        origin = {"X-AZ-UI": "1", "Origin": self.base}
+        status, _, body = self.call("/api/ui", "PUT", good, origin, auth="cookie")
+        self.assertEqual(status, 200)
+        self.assertLessEqual(good.items(), json.loads(body).items())
+        path = self.config / "az-agents/ui.json"
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertLessEqual(good.items(), json.loads(self.call("/api/ui")[2]).items())
+        sections = json.loads(self.call("/api/ui", "PUT", {"sections": {"chat": False, "home": False}},
+                                        {"X-AZ-UI": "1"})[2])["sections"]
+        self.assertFalse(sections["chat"])
+        self.assertTrue(sections["home"] and sections["settings"] and sections["runner"])
+        self.assertEqual(json.loads(self.call("/api/ui")[2])["sections"], sections)
+        self.call("/api/ui", "PUT", {"lang": "en", "theme": "dark", "scale": 1, "sections": {"chat": True}},
+                  {"X-AZ-UI": "1"})
+
+        header = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call("/api/ui", "PUT", {"features": {"runnerPause": False}}, header)[0], 200)
+        self.assertEqual(self.call("/api/runner/pause", "POST", {}, header)[0], 403)
+        self.assertEqual(self.call("/api/ui", "PUT", {"features": {"runnerPause": True}}, header)[0], 200)
+        self.assertEqual(self.call("/api/ui", "PUT", {"defaults": {"folder": "relative"}}, header)[0], 400)
+        library = "/api/settings/roles"
+        patch = {"collection": "formats", "id": "fixture", "revision": 0,
+                 "values": {"name": "Checklist", "instructions": "Use checkboxes."}}
+        self.assertEqual(self.call(library, auth=None)[0], 401)
+        self.assertEqual(self.call(library, "PUT", patch, header)[0], 200)
+        self.assertEqual(self.call(library, "PUT", patch, header)[0], 409)
+        invalid = {"collection": "roles", "id": "role", "revision": 1,
+                   "values": {"name": "Reviewer", "description": "", "rules": "", "format": "unknown", "skills": []}}
+        self.assertEqual(self.call(library, "PUT", invalid, header)[0], 400)
+        self.assertEqual(stat.S_IMODE((path.parent / "roles.json").stat().st_mode), 0o600)
+
+    def test_body_size_limit(self):
+        status, _, _ = self.call("/api/ui", "PUT", {"lang": "x" * 70000}, {"X-AZ-UI": "1"})
+        self.assertEqual(status, 413)
+
+    def test_pause_and_resume_every_runner_home(self):
+        status, _, body = self.call("/api/runner/pause", "POST", {}, {"X-AZ-UI": "1"})
+        self.assertEqual(status, 200, body)
+        self.assertTrue(all((home / "state/paused").exists() for home in self.runners))
+        runners = json.loads(self.call("/api/status")[2])["runners"]
+        self.assertTrue(all(runner["paused"] for runner in runners))
+        status, _, _ = self.call("/api/runner/resume", "POST", {}, {"X-AZ-UI": "1"})
+        self.assertEqual(status, 200)
+        self.assertFalse(any((home / "state/paused").exists() for home in self.runners))
+
+    def test_stop_and_resume_preserves_the_copied_queue(self):
+        header = {"X-AZ-UI": "1"}
+        runner = ROOT / "agents/runner.py"
+        repo = Path(self.temp.name) / "work"
+        repo.mkdir()
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-C", repo, "-c", "user.name=Fixture", "-c",
+                        "user.email=fixture@example.invalid", "commit", "-q", "--allow-empty", "-m", "fixture"],
+                       check=True)
+        pending = self.runners[0] / "pending/session-fixture.md"
+        script = repo / "fixture.sh"
+        script.write_text('#!/bin/sh\necho marker; while [ ! -f allow ]; do sleep 0.1; done; echo completed > result\n')
+        script.chmod(0o700)
+        pending.write_text(f"REPO={repo}\nAGENT=script\nSCRIPT=fixture.sh\nOUTPUT=result\n\nFixture\n")
+        original = pending.read_bytes()
+        home = self.runners[1]
+        (home / "state/paused").touch()
+        self.addCleanup((home / "state/paused").unlink, missing_ok=True)
+        command = [sys.executable, str(runner), "--once", "--task", pending.stem]
+        use_tmux = os.environ.get("AZ_TEST_TMUX") == "1"
+        if use_tmux:
+            tmux = ["tmux", "-S", str(self.stack / "queue.sock")]
+            subprocess.run([*tmux, "new-session", "-d", "-s", "fixture", "exec " + shlex.join(command)],
+                           env=self.env, check=True)
+            self.addCleanup(subprocess.run, [*tmux, "kill-server"], capture_output=True, env=self.env)
+        else:
+            proc = subprocess.Popen(command, env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            self.addCleanup(proc.wait, 15)
+            self.addCleanup(lambda: proc.terminate() if proc.poll() is None else None)
+        log = self.runners[0] / "logs/session-fixture.script.1.log"
+        for _ in range(100):
+            if log.is_file() and "marker" in log.read_text():
+                break
+            time.sleep(0.05)
+        self.assertTrue(log.is_file(), "fixture runner never started")
+        self.assertEqual(self.call("/api/stop-all", "POST", {}, header, auth=None)[0], 401)
+        error_flag = self.stack / "fail-stop"
+        error_flag.touch()
+        self.addCleanup(error_flag.unlink, missing_ok=True)
+        status, _, body = self.call("/api/stop-all", "POST", {}, header)
+        self.assertEqual(status, 502, body)
+        self.assertEqual(json.loads(body)["phase"], "stopping")
+        self.assertEqual(self.call("/api/resume-all", "POST", {}, header)[0], 502)
+        error_flag.unlink()
+        status, _, body = self.call("/api/stop-all", "POST", {}, header)
+        self.assertEqual(status, 200, body)
+        if not use_tmux:
+            self.assertEqual(proc.wait(10), 130)
+        self.assertEqual(pending.read_bytes(), original)
+        self.assertTrue(all((queue / "state/paused").exists() for queue in self.runners))
+        self.assertIn("task kept pending", (repo / ".az/session-fixture.ledger.md").read_text())
+        self.assertFalse((self.runners[0] / "state/session-fixture.failures").exists())
+        session = self.config / "az-agents/session.json"
+        self.assertEqual(stat.S_IMODE(session.stat().st_mode), 0o600)
+        saved = json.loads(session.read_text())
+        self.assertEqual(saved["phase"], "stopped")
+        self.assertEqual(bool(saved["queues"][0]["invocation"]["tmux"]), use_tmux)
+        self.assertEqual(self.models, [])
+        self.assertEqual(self.call("/api/stop-all", "POST", {}, header)[0], 200)
+        self.assertEqual(self.call("/api/runner/resume", "POST", {}, header)[0], 409)
+        (repo / "allow").touch()
+        status, _, body = self.call("/api/resume-all", "POST", {}, header)
+        self.assertEqual(status, 200, body)
+        for _ in range(100):
+            if (self.runners[0] / "done/session-fixture.md").exists():
+                break
+            time.sleep(0.05)
+        self.assertEqual((self.runners[0] / "done/session-fixture.md").read_bytes(), original)
+        self.assertFalse((self.runners[0] / "state/paused").exists())
+        self.assertTrue((home / "state/paused").exists())
+        self.assertFalse(session.exists())
+        self.assertEqual((self.stack / "actions.log").read_text().splitlines(),
+                         ["compose stop -t 20", "compose start open-webui qdrant"])
+        self.assertEqual(self.call("/api/resume-all", "POST", {}, header)[0], 200)
+
+
+class Translations(unittest.TestCase):
+    def test_en_and_ru_have_the_same_keys_and_cover_the_ui(self):
+        en = json.loads((STATIC / "i18n/en.json").read_text())
+        ru = json.loads((STATIC / "i18n/ru.json").read_text())
+        self.assertEqual(set(en), set(ru))
+        used = set(re.findall(r'data-i18n="([\w.]+)"', (STATIC / "index.html").read_text()))
+        script = (STATIC / "app.js").read_text() + (STATIC / "settings.js").read_text()
+        used |= set(re.findall(r'\bt\("([\w.]+)"', script))
+        sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))
+        used |= {f"nav.{name}" for name in sections}
+        used |= {f"stub.{name}" for name in sections if name != "home"}
+        used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
+                                               "execution", "unavailable")}
+        self.assertEqual(len(sections), 10)
+        self.assertLessEqual(used, set(en))
+
+    def test_frontend_has_no_external_resources(self):
+        for path in STATIC.rglob("*"):
+            if path.suffix in (".html", ".js", ".css"):
+                with self.subTest(path=path.name):
+                    self.assertNotRegex(path.read_text(), r"(?:src|href)=[\"']?(?:https?:)?//")
+                    self.assertNotIn("innerHTML", path.read_text())
+
+
+class SideBySideInstall(unittest.TestCase):
+    def test_linux_install_keeps_classic_files_and_uninstalls_cleanly(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            classic = home / ".local/share/az-ai-center/runtime.classic"
+            classic.mkdir(parents=True)
+            (classic / ".az-center-runtime").touch()
+            (home / ".local/bin").mkdir(parents=True)
+            (home / ".local/bin/az-agents").write_text("classic\n")
+            env = {key: value for key, value in os.environ.items()
+                   if key not in ("WSL_DISTRO_NAME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME")}
+            env["HOME"] = temp
+            script = ROOT / "launcher/web/install.sh"
+            run = lambda *args: subprocess.run(["bash", script, *args], env=env, capture_output=True,
+                                               text=True, timeout=60)
+            for _ in range(3):  # repeated installs keep two runtimes for rollback
+                result = run()
+                self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+            web = home / ".local/share/az-ai-center/web"
+            self.assertEqual(len(list(web.glob("runtime.*"))), 2)
+            current = (web / "current").resolve()
+            for name in ("agents/az-agents.sh", "agents/status.py", "launcher/web/server.py",
+                         "launcher/web/static/index.html"):
+                self.assertTrue((current / name).is_file(), name)
+            desktop = (home / ".local/share/applications/az-ai-center-new.desktop").read_text()
+            self.assertIn("Name=AZ AI Center (new)", desktop)
+            self.assertIn(str(web / "current/launcher/web/app.py"), desktop)
+            self.assertEqual((home / ".local/bin/az-agents").read_text(), "classic\n")
+            self.assertTrue(classic.is_dir())
+            result = run("--uninstall")
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertFalse(web.exists())
+            self.assertFalse((home / ".local/share/applications/az-ai-center-new.desktop").exists())
+            self.assertTrue(classic.is_dir())
+            self.assertEqual((home / ".local/bin/az-agents").read_text(), "classic\n")
+
+    def test_windows_installer_never_targets_the_classic_window(self):
+        text = "\n".join(line for line in (ROOT / "launcher/web/install-windows.ps1").read_text().splitlines()
+                         if not line.lstrip().startswith("#"))
+        self.assertIn("'AZ AI Center New'", text)
+        self.assertIn("$name = 'AZ AI Center (new)'", text)
+        self.assertIn("Refusing to use the classic AZ AI Center folder", text)
+        for forbidden in ("launcher.ps1", "AZ AI Center.exe", "AZ AI Center.lnk"):
+            self.assertNotIn(forbidden, text)
+
+    def test_classic_window_files_unchanged_by_this_branch(self):
+        out = subprocess.run(["git", "-C", ROOT, "diff", "--name-only", "origin/main", "--", "launcher/windows"],
+                             capture_output=True, text=True)
+        if out.returncode:
+            self.skipTest("origin/main unavailable")
+        self.assertEqual(out.stdout.strip(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

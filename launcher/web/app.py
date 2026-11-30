@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""AZ AI Center (new): window and tray for the local web launcher.
+
+Windows: this file runs with Windows Python (venv made by install-windows.ps1).
+The server runs in WSL (`server.py ensure` through wsl.exe) and listens on
+127.0.0.1; WSL forwards the connection from the Windows loopback interface.
+The window opens the browser address supplied by the server.
+Linux: the server runs locally. The window is pywebview (WebView2 / WebKitGTK);
+the tray icon is pystray. Without pywebview the same page opens in an app-style
+Edge window (Windows) or the default browser. Closing the window hides it to the
+tray; "Quit" in the tray closes the window (the server keeps serving the browser
+until `az-agents ui stop`).
+
+    app.py [--view SECTION] [--browser] [--smoke RESULT.json]
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+
+HERE = Path(__file__).resolve().parent
+TITLE = "AZ AI Center (new)"
+WINDOWS = os.name == "nt"
+NO_WINDOW = 0x08000000 if WINDOWS else 0  # CREATE_NO_WINDOW for wsl.exe
+
+
+def settings():
+    """launcher.json next to app.py on Windows: {distro, user, runtime}."""
+    try:
+        return json.loads((HERE / "launcher.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def ensure_server():
+    if WINDOWS:
+        conf = settings()
+        runtime = conf.get("runtime")
+        if not runtime:
+            raise RuntimeError("launcher.json is missing; reinstall AZ AI Center (new) from WSL")
+        command = ["wsl.exe"]
+        if conf.get("distro"):
+            command += ["-d", conf["distro"]]
+        if conf.get("user"):
+            command += ["-u", conf["user"]]
+        command += ["--exec", "python3", f"{runtime}/launcher/web/server.py", "ensure"]
+    else:
+        command = [sys.executable, str(HERE / "server.py"), "ensure"]
+    proc = subprocess.run(command, capture_output=True, text=True, timeout=60, creationflags=NO_WINDOW)
+    try:
+        data = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, ValueError):
+        raise RuntimeError((proc.stderr or proc.stdout or "server did not answer").strip()[-500:]) from None
+    if "url" not in data:
+        raise RuntimeError(data.get("error", "server did not start"))
+    return data["url"]
+
+
+def section_url(base, view):
+    return f"{base}&view={view}&solo=1"
+
+
+def open_app_window(url):
+    """Fallback without pywebview: Edge app window on Windows, else the default browser."""
+    if WINDOWS:
+        for root in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")):
+            edge = Path(root or "") / "Microsoft/Edge/Application/msedge.exe"
+            if root and edge.is_file():
+                subprocess.Popen([str(edge), f"--app={url}"], creationflags=NO_WINDOW)
+                return
+    webbrowser.open(url)
+
+
+class Api:
+    """Exposed to the page as window.pywebview.api."""
+
+    def __init__(self, base):
+        self._base = base
+
+    def open_window(self, view, title=""):
+        import webview
+        if not str(view).isalnum():
+            return False
+        webview.create_window(f"{title or view} — {TITLE}", section_url(self._base, view),
+                              width=1100, height=760, min_size=(480, 420))
+        return True
+
+
+def start_tray(window, base, state):
+    try:
+        import pystray
+        from PIL import Image
+    except ImportError:
+        return None
+    icon_file = HERE / "az-agents.ico"
+    image = Image.open(icon_file) if icon_file.is_file() else Image.new("RGB", (64, 64), "#1d4ed8")
+
+    def show(*_):
+        window.show()
+        window.restore()
+
+    def quit_app(icon, *_):
+        state["quitting"] = True
+        icon.stop()
+        window.destroy()
+
+    tray = pystray.Icon("az-ai-center-new", image, TITLE, menu=pystray.Menu(
+        pystray.MenuItem("Open", show, default=True),
+        pystray.MenuItem("Open in browser", lambda *_: webbrowser.open(base)),
+        pystray.MenuItem("Quit", quit_app)))
+    threading.Thread(target=tray.run, daemon=True).start()
+    return tray
+
+
+def run_window(base, view, smoke):
+    import webview
+    url = section_url(base, view) if view else base
+    window = webview.create_window(TITLE, url, js_api=Api(base), width=1280, height=800, min_size=(480, 420))
+    state = {"quitting": False, "tray": None}
+
+    def on_closing():
+        if state["tray"] and not state["quitting"]:
+            window.hide()  # minimise to tray instead of exiting
+            return False
+        return True
+
+    def on_minimized():
+        if state["tray"] and state["tray"].visible:
+            window.hide()
+
+    window.events.closing += on_closing
+    window.events.minimized += on_minimized
+
+    def started():
+        state["tray"] = start_tray(window, base, state)
+        if not smoke:
+            return
+        result = {"ok": False}
+        for _ in range(100):
+            try:
+                result = {
+                    "ok": window.evaluate_js("document.body.dataset.section || ''") in ("home", view),
+                    "title": window.evaluate_js("document.title"),
+                    "nav": window.evaluate_js("document.querySelectorAll('.nav-item').length"),
+                    "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
+                    "url_has_token": "token=" in (window.get_current_url() or ""),
+                    "gui": getattr(webview, "renderer", None) or os.environ.get("PYWEBVIEW_GUI", ""),
+                }
+                if result["ok"] and result["agents"]:
+                    break
+            except Exception as error:  # page not ready yet
+                result = {"ok": False, "error": str(error)}
+            time.sleep(0.2)
+        tray = state["tray"]
+        time.sleep(1.5)
+        result["tray"] = bool(tray and tray.visible)
+        result["close_hides_to_tray"] = on_closing() is False  # what the window's close button does
+        window.show()  # no screen capture here: it could record other windows on the desktop
+        Path(smoke).write_text(json.dumps(result), encoding="utf-8")
+        state["quitting"] = True
+        if tray:
+            tray.stop()
+        window.destroy()
+
+    webview.start(started)  # private mode: the session cookie is never stored on disk
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--view")
+    parser.add_argument("--browser", action="store_true", help="open in the browser instead of a window")
+    parser.add_argument("--smoke", help="open, check the page, write JSON and exit")
+    args = parser.parse_args()
+    try:
+        base = ensure_server()
+    except (RuntimeError, OSError, subprocess.SubprocessError) as error:
+        message = f"AZ AI Center (new) could not start its local server:\n{error}"
+        if WINDOWS:
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, message, TITLE, 0x10)
+        else:
+            print(message, file=sys.stderr)
+        return 1
+    if not args.browser:
+        try:
+            import webview  # noqa: F401
+        except ImportError:
+            args.browser = True
+    if args.browser:
+        open_app_window(section_url(base, args.view) if args.view else base)
+        return 0
+    run_window(base, args.view, args.smoke)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

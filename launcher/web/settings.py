@@ -1,0 +1,116 @@
+"""Validation for launcher preferences and reusable task definitions."""
+import json
+import re
+
+SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings")
+FEATURES = ("popouts", "runnerPause", "sessionControls")
+UI_DEFAULTS = {
+    "lang": "en", "theme": "dark", "scale": 1.0,
+    "sections": dict.fromkeys(SECTIONS, True),
+    "features": dict.fromkeys(FEATURES, True),
+    "defaults": {"folder": "", "permissions": "safe"},
+}
+LIBRARY_FIELDS = {
+    "roles": {"name": 120, "description": 2000, "rules": 8000, "format": 36, "skills": None},
+    "templates": {"name": 120, "description": 2000, "prompt": 8000, "role": 36, "format": 36},
+    "formats": {"name": 120, "instructions": 8000},
+}
+ID = re.compile(r"[a-zA-Z0-9_-]{1,36}")
+
+
+def read_json(path):
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except FileNotFoundError:
+        return {}
+
+
+def validate_ui(patch, partial=False):
+    clean = {}
+    for key, value in patch.items():
+        if key == "lang" and value in ("en", "ru"):
+            clean[key] = value
+        elif key == "theme" and value in ("dark", "light", "system"):
+            clean[key] = value
+        elif key == "scale" and isinstance(value, (int, float)) and not isinstance(value, bool) and 0.8 <= value <= 1.6:
+            clean[key] = round(float(value), 2)
+        elif key in ("sections", "features") and isinstance(value, dict) and all(
+                name in UI_DEFAULTS[key] and isinstance(flag, bool) for name, flag in value.items()):
+            clean[key] = dict(value)
+            if key == "sections":
+                clean[key].update(home=True, settings=True)
+        elif key == "defaults" and isinstance(value, dict) and set(value) <= {"folder", "permissions"}:
+            folder = value.get("folder", "")
+            if (not isinstance(folder, str) or len(folder) > 4096 or any(ord(c) < 32 for c in folder)
+                    or value.get("permissions", "safe") not in ("safe", "full")):
+                raise ValueError("Invalid launcher defaults.")
+            clean[key] = dict(value)
+        elif not partial:
+            raise ValueError(f"Invalid setting: {key}")
+    return clean
+
+
+def merge_ui(data, patch):
+    return {key: data[key] | patch.get(key, {}) if isinstance(data[key], dict) else patch.get(key, data[key])
+            for key in data}
+
+
+def load_ui(path):
+    try:
+        stored = read_json(path)
+        accepted = {}
+        for key, value in stored.items():
+            try:
+                accepted.update(validate_ui({key: value}, partial=True))
+            except ValueError:
+                continue
+        return merge_ui(UI_DEFAULTS, accepted)
+    except (OSError, ValueError):
+        return UI_DEFAULTS
+
+
+def load_library(path):
+    stored = read_json(path)
+    library = {key: stored.get(key, []) for key in LIBRARY_FIELDS}
+    revision = stored.get("revision", 0)
+    if (type(revision) is not int or any(not isinstance(items, list)
+            or any(not isinstance(item, dict) or not {"id", *LIBRARY_FIELDS[key]} <= item.keys()
+                   for item in items) for key, items in library.items())):
+        raise ValueError("Invalid roles.json.")
+    return library | {"revision": revision}
+
+
+def edit_library(current, patch):
+    collection = patch.get("collection")
+    if not isinstance(collection, str) or collection not in LIBRARY_FIELDS:
+        raise ValueError("Unknown settings collection.")
+    if not isinstance(patch.get("id"), str) or not ID.fullmatch(patch["id"]):
+        raise ValueError("Invalid item ID.")
+    item_id = patch["id"]
+    values = patch.get("values")
+    entries = {entry["id"]: entry for entry in current[collection]}
+    if values is None:
+        entries.pop(item_id, None)
+    else:
+        fields = LIBRARY_FIELDS[collection]
+        if not isinstance(values, dict) or set(values) != set(fields):
+            raise ValueError("Invalid item fields.")
+        for key, limit in fields.items():
+            value = values[key]
+            if key == "skills":
+                if (not isinstance(value, list) or len(value) > 100
+                        or any(not isinstance(skill, str) or not skill or len(skill) > 120 for skill in value)):
+                    raise ValueError("Invalid skills.")
+            elif not isinstance(value, str) or len(value) > limit or (key == "name" and not value.strip()):
+                raise ValueError(f"Invalid {key}.")
+        if len(entries) >= 100 and item_id not in entries:
+            raise ValueError("This collection is full.")
+        entries[item_id] = {"id": item_id, **values}
+    edited = current | {collection: list(entries.values()), "revision": current["revision"] + 1}
+    formats = {"", *(item["id"] for item in edited["formats"])}
+    roles = {"", *(item["id"] for item in edited["roles"])}
+    if (any(item["format"] not in formats for item in edited["roles"] + edited["templates"])
+            or any(item["role"] not in roles for item in edited["templates"])):
+        raise ValueError("A role or template still references this item, or the selected reference is unavailable.")
+    return edited

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Preview of the new web launcher "AZ AI Center (new)" (step 18a1): local server on 127.0.0.1 with a token, pywebview window and tray, live status bar, section menu, English and Russian, themes and scale. Installed next to the classic window, which stays unchanged.
+- Added `az-agents status --json`, `az-agents runner pause|resume` and `az-agents ui …`.
+
 ## 3.0.0
 
 - Added a Windows 11 / WSL2 installer for AZ AI Center, with per-distribution shortcuts, updates and uninstall.
