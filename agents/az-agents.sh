@@ -7,6 +7,8 @@
 #   az-agents limits [--probe]          известные лимиты и проверка авторизации без генерации
 #   az-agents local  on|off|status      локальный ИИ: включить/выключить (выгрузить модели)
 #   az-agents reorg  [status]           реорганизация GitHub (runner из ~/az-runner)
+#   az-agents stack help                optional local services
+#   az-agents auth                      check sign-in status
 #   az-agents config                    показать настройки
 set -uo pipefail
 
@@ -35,6 +37,8 @@ case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin" ;;
 
 CENTER_ROOT="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
 RUNNER="$CENTER_ROOT/agents/runner.py"
+export AZ_STACK_DIR="${AZ_STACK_DIR:-$HOME/local-ai}"
+export QWEN_MODEL
 now() { date +%s; }
 say() { printf '[az-agents] %s\n' "$*" >&2; }
 blocked_until() { cat "$STATE_DIR/$1.blocked" 2>/dev/null || echo 0; }
@@ -184,7 +188,7 @@ cmd_limits() {
       timeout 12 claude auth status 2>/dev/null | python3 -c 'import json,sys; data=json.load(sys.stdin); print("authorized" if data.get("loggedIn") else "not authorized")' 2>/dev/null || echo "unknown"
     else echo "CLI missing"; fi
     echo "Codex auth:"
-    command -v codex >/dev/null && timeout 12 codex login status 2>&1
+    if command -v codex >/dev/null; then timeout 12 codex login status 2>&1 || true; else echo "CLI missing"; fi
   fi
   if [[ "$LOCAL_AI" == off ]]; then echo "qwen: выключен"
   elif python3 "$RUNNER" --qwen-ready; then echo "qwen: модель установлена"
@@ -198,10 +202,10 @@ cmd_local() {
     off) sed -i 's/^LOCAL_AI=.*/LOCAL_AI=off                # on: Qwen участвует в авто-режиме; off: только Claude и Codex/' "$CONF"
          if [[ "$KEEP_SERVICES" == 0 ]]; then
          for m in $(ollama ps 2>/dev/null | awk 'NR>1{print $1}'); do timeout 15 ollama stop "$m" >/dev/null 2>&1; done
-         [ -x "$HOME/local-ai/ai.sh" ] && "$HOME/local-ai/ai.sh" stop >/dev/null 2>&1
+         [ -x "$CENTER_ROOT/agents/stack/control.sh" ] && "$CENTER_ROOT/agents/stack/control.sh" stop >/dev/null 2>&1
          fi
          echo "Локальный ИИ выключен для новых запусков." ;;
-    *)   echo "LOCAL_AI=$LOCAL_AI"; ollama ps 2>/dev/null ;;
+    *)   echo "LOCAL_AI=$LOCAL_AI"; ollama ps 2>/dev/null || true ;;
   esac
 }
 
@@ -263,9 +267,16 @@ case $sub in
             with_skills "$a" "$DIR" "$PROMPT" && cd "$DIR" && exec "${CMD[@]}" ;;
   aider) cmd_aider "$DIR" ;;
   setting) cmd_setting "${POS[@]}" ;;
-  limits) cmd_limits "$PROBE" ;;
+  limits|auth) [[ "$sub" != auth ]] || PROBE=1; cmd_limits "$PROBE" ;;
+  stack)
+    if [[ ! -x "$CENTER_ROOT/agents/stack/control.sh" ]]; then
+      say "Stack controller is unavailable. Re-run the AZ AI Center installer."
+      exit 3
+    fi
+    exec bash "$CENTER_ROOT/agents/stack/control.sh" "${POS[@]}" ;;
+  uninstall) exec bash "$CENTER_ROOT/agents/install.sh" --uninstall ;;
   local)  cmd_local "${POS[0]:-status}" ;;
   reorg)  cmd_reorg "${POS[0]:-}" ;;
   config) cat "$CONF" ;;
-  *)      sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)      sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac

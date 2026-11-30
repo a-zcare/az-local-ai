@@ -1,0 +1,35 @@
+services:
+  open-webui:
+    image: ghcr.io/open-webui/open-webui:main
+    network_mode: host
+    environment:
+      HOST: 127.0.0.1
+      PORT: 3001
+      OLLAMA_BASE_URL: http://127.0.0.1:11434
+      WEBUI_SECRET_KEY: ${WEBUI_SECRET_KEY:?Run az-agents stack init}
+    volumes:
+      - webui-data:/app/backend/data
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    ports: ["127.0.0.1:5678:5678"]
+    environment:
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY:?Run az-agents stack init}
+    volumes:
+      - n8n-data:/home/node/.n8n
+  searxng:
+    image: searxng/searxng:latest
+    ports: ["127.0.0.1:8888:8080"]
+    environment:
+      SEARXNG_SECRET: ${SEARXNG_SECRET:?Run az-agents stack init}
+    volumes:
+      - ./searxng/settings.yml:/etc/searxng/settings.yml:ro
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports: ["127.0.0.1:6333:6333"]
+    volumes:
+      - qdrant-data:/qdrant/storage
+
+volumes:
+  webui-data:
+  n8n-data:
+  qdrant-data:
