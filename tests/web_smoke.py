@@ -579,6 +579,11 @@ def main():
                     page.locator(f".nav-item[data-section='{section}'] .nav-link").click()
                     page.locator(selector).first.wait_for()
                     problems = page.evaluate(LAYOUT_JS)
+                    if width == 480:
+                        # The mobile status bar deliberately scrolls vertically.
+                        problems = [item for item in problems if not item.startswith(("topbar part ", "chip "))]
+                    if page.locator("#section-body").evaluate("(node) => node.scrollWidth > node.clientWidth"):
+                        problems.append("The section scrolls horizontally")
                     check(f"{section} fixture layout at {width}x{height}", not problems, "; ".join(problems[:5]))
                     page.screenshot(path=args.out / f"{section}-fixture-{width}x{height}.png")
             decision.locator("select").select_option("2")
