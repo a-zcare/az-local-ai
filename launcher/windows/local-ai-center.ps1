@@ -299,6 +299,7 @@ Add-Button "VS Code - Continue" 20 362 196 "#374151" {
     $project = Convert-ToWslPath $agentDir.Text.Trim()
     if (-not $project) { $project = '~' }
     $backend = 'cd ' + (Quote-Bash $project) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .'
+    if ($project -eq '~') { $backend = 'cd "$HOME" && ' + $script:azAgents + ' skills apply-continue && exec code .' }
     if ($project -like '~/*') { $backend = 'cd "$HOME"/' + (Quote-Bash $project.Substring(2)) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .' }
     Start-InWsl 'Continue' $backend
 }
