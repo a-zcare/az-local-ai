@@ -286,12 +286,16 @@ def add_task(data):
     preview = task_preview(data)
     if preview["digest"] != data.get("digest"):
         raise ValueError("The task changed. Preview it again.")
-    ident, text = preview["id"], preview["text"]
-    path = ROOT / "pending" / f"{ident}.md"
-    with handoff.task_lock(ROOT, ident):
+    return write_task(ROOT, preview["id"], preview["text"])
+
+
+def write_task(root, ident, text):
+    path = root / "pending" / f"{ident}.md"
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with handoff.task_lock(root, ident):
         # A retried HTTP request sees the original file in whichever queue owns it.
-        for folder in ("pending", "done", "failed"):
-            existing = ROOT / folder / path.name
+        for folder in ("pending", "done", "failed", "removed"):
+            existing = root / folder / path.name
             if existing.exists():
                 if existing.read_text(encoding="utf-8") == text:
                     return {"task": ident, "folder": folder}

@@ -190,6 +190,7 @@ def run_window(base, view, smoke):
                     "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
                     "updates": window.evaluate_js("!!document.querySelector('#updates-installed')?.textContent"),
                     "doctor": window.evaluate_js("!!document.querySelector('#doctor-groups .doctor-row')"),
+                    "schedule": window.evaluate_js("!!document.querySelector('#schedule-add:enabled')"),
                     "profiles": window.evaluate_js("!!document.querySelector('#profiles-enabled:enabled')"),
                     "backups": window.evaluate_js("!!document.querySelector('#backup-save:enabled')"),
                     "setup": window.evaluate_js("!!document.querySelector('#setup-list .setup-row')"),
@@ -200,7 +201,7 @@ def run_window(base, view, smoke):
                 }
                 view_ready = {"models": result["models"] and result["model_picker"], "setup": result["setup"],
                               "updates": result["updates"], "doctor": result["doctor"], "backups": result["backups"],
-                              "profiles": result["profiles"]}
+                              "profiles": result["profiles"], "schedule": result["schedule"]}
                 if result["ok"] and result["agents"] and view_ready.get(view, True):
                     break
             except Exception as error:  # page not ready yet

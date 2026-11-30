@@ -12,11 +12,11 @@ import tempfile
 from uuid import uuid4
 
 SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services",
-            "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings")
+            "accounts", "schedule", "decisions", "setup", "doctor", "backups", "profiles", "updates", "settings")
 REQUIRED = ("home", "profiles", "settings")
 SERVICES = ("ollama", "qdrant", "searxng", "open-webui", "comfyui", "n8n", "litellm", "mcp")
 AI_SERVICES = {"ollama", "open-webui", "comfyui", "litellm"}
-CLOUD_SECTIONS = ("agents", "runner", "skills", "accounts")
+CLOUD_SECTIONS = ("agents", "runner", "schedule", "decisions", "skills", "accounts")
 STACK = Path(__file__).resolve().parent / "stack/control.sh"
 DEFAULT = {"enabled": False, "active": None, "revision": 0, "custom": {}}
 

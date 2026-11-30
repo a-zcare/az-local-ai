@@ -216,6 +216,25 @@ class Handler(BaseHTTPRequestHandler):
             return HTTPStatus.BAD_GATEWAY, {"error": err.strip()[-2000:] or "Invalid runner response."}
         return (HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST), body
 
+    def launcher_command(self, section, action, data):
+        if not settings.effective_ui(UI_FILE)["sections"][section]:
+            return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})
+        try:
+            if section == "accounts":
+                target = data.get("target")
+                if data.keys() != {"target"} or target not in ("claude", "codex", "all"):
+                    raise ValueError
+                rc, out, _ = az_agents("mcp", "install", "--target", target, timeout=60)
+            elif action == "runners":
+                return self.send(HTTPStatus.OK, {"runners": [
+                    {"home": str(home), "name": home.name} for home in parity.runner_homes()]})
+            else:
+                rc, out, _ = az_agents(section, action, "--json",
+                                       input_text=json.dumps(data, ensure_ascii=False))
+            return self.send(HTTPStatus.OK if rc == 0 else HTTPStatus.BAD_REQUEST, self.parse(out))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return self.send(HTTPStatus.BAD_REQUEST, {"error": "request"})
+
     def accounts_command(self, action, data=None):
         error = {"error": "Accounts operation failed."}
         try:
@@ -337,6 +356,9 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError, subprocess.SubprocessError) as error:
                 code, body = HTTPStatus.BAD_GATEWAY, {"error": str(error)}
             return self.send(code, body)
+        if url.path in ("/api/schedule/list", "/api/decisions/list", "/api/schedule/runners", "/api/decisions/runners"):
+            _, _, section, action = url.path.split("/")
+            return self.launcher_command(section, action, {"runner": query["runner"][0]} if "runner" in query else {})
         if url.path == "/api/settings/local-safety":
             return self.agents_command("status", preferences_only=True)
         if url.path == "/api/profiles":
@@ -444,6 +466,15 @@ class Handler(BaseHTTPRequestHandler):
         if (self.command == "POST" and path.startswith("/api/profiles/")
                 and path.removeprefix("/api/profiles/") in profiles.REQUESTS):
             return self.profiles_command(path.removeprefix("/api/profiles/"), data)
+        if self.command == "POST" and path in ("/api/schedule/add", "/api/schedule/remove",
+                                                "/api/decisions/answer", "/api/accounts/mcp"):
+            _, _, section, action = path.split("/")
+            if path == "/api/schedule/add" and isinstance(data.get("folder"), str) and data["folder"].strip():
+                try:
+                    data["folder"] = parity.desktop.project_path(data["folder"])
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    return self.send(HTTPStatus.BAD_REQUEST, {"error": "folder"})
+            return self.launcher_command(section, action, data)
         if self.command == "POST" and path.startswith("/api/backups/"):
             if not ui["sections"]["backups"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "disabled"})

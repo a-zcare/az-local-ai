@@ -250,7 +250,7 @@ def log_event(kind, **fields):
         print(f"runner log: {error}", file=sys.stderr)
 
 
-def task_attempt(path, full, lock_fd):
+def task_attempt(path, full, lock_fd, *, finish=False):
     header = read(path).partition("\n\n")[0]
     project = next((line.removeprefix("REPO=") for line in header.splitlines() if line.startswith("REPO=")), "")
     project = Path(project).expanduser().resolve()
@@ -259,12 +259,31 @@ def task_attempt(path, full, lock_fd):
     try:
         with handoff.task_lock(ROOT, path.stem) as task_lock, \
                 (STATE / f"project-{key}.lock").open("a") as lock:
+            if not path.is_file():
+                return "waiting"
             try:
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 mark(path.stem, status="waiting", next_step="another agent works in this project")
                 return "waiting"
-            return attempt_locked(path, full, lock_fd, lock.fileno(), task_lock.fileno())
+            if not finish:
+                return attempt_locked(path, full, lock_fd, lock.fileno(), task_lock.fileno())
+            try:
+                outcome = attempt_locked(path, full, lock_fd, lock.fileno(), task_lock.fileno())
+            except FileExistsError as error:
+                log(f"{path.name}: log collision, task kept pending ({error.filename})")
+                return "waiting"
+            except (ValueError, subprocess.CalledProcessError, OSError) as error:
+                log(f"{path.name}: {error}")
+                outcome = "failed"
+            if outcome in ("done", "failed"):
+                destination = ROOT / outcome / path.name
+                if destination.exists():
+                    log(f"{path.name}: destination already exists, pending preserved")
+                    atomic(STATE / f"{path.stem}.hold", "destination already exists")
+                    return "waiting"
+                path.rename(destination)
+            return outcome
     except handoff.TaskBusy:
         return "waiting"
 
@@ -379,8 +398,18 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     if output:
         output = repo / Path(output).expanduser()
 
-    hold = read(STATE / f"{name}.hold")
-    if (STATE / f"{name}.hold").exists():
+    from decisions import blocking
+
+    hold_path = STATE / f"{name}.hold"
+    hold = read(hold_path)
+    if not hold_path.exists() or re.fullmatch(r"(?:decision: )?D-[0-9]{3,}", hold.strip()):
+        decision = blocking(repo, name, hold.strip().removeprefix("decision: "))
+        if decision:
+            hold = f"decision: {decision}"
+            atomic(hold_path, hold)
+        elif hold:
+            hold_path.unlink(missing_ok=True)
+    if hold_path.exists():
         mark(name, status="paused" if hold.startswith("paused") else "blocked",
              next_step=hold or "on hold")
         return "waiting"
@@ -625,6 +654,12 @@ def attempt_locked(path, full, lock_fd, project_fd, task_fd=None):
     started = time.monotonic()
     rc, tail = run_attempt(invocation, logfile, int(timeout) * TIMEOUT_UNIT if timeout else None,
                            api_credential, entry)
+    if decision := blocking(repo, name):
+        atomic(hold_path, f"decision: {decision}")
+        mark(name, status="blocked", next_step=f"decision: {decision}")
+        log_event("attempt", task=name, agent=agent, attempt=attempt, seconds=round(time.monotonic() - started))
+        record(f"HOLD: {decision}; {logfile}")
+        return "waiting"
     now = int(time.time())
     if rc == 124 and tail and tail[-1] == "AZ_RUNNER_TIMEOUT":
         kind, retry, reset = "timeout", now + POLL, None
@@ -909,7 +944,15 @@ def main(argv=None):
             print("Runner already active")
             return 1
         try:
+            from schedule import release_due
+
             while True:
+                if not paused():
+                    try:
+                        for name in release_due(ROOT):
+                            log_event("scheduled", task=name)
+                    except (OSError, ValueError, KeyError, TypeError):
+                        log("Schedule could not be read or queued. Check state/schedule.json.")
                 pending = list((ROOT / "pending").glob("*.md"))
                 try:
                     import queue_state
@@ -926,23 +969,8 @@ def main(argv=None):
                     time.sleep(POLL)
                     continue
                 for path in pending:
-                    try:
-                        outcome = task_attempt(path, args.full, lock.fileno())
-                    except FileExistsError as error:
-                        # A log name collision is a runner fault, not a task failure:
-                        # keep the task pending and the earlier log intact.
-                        log(f"{path.name}: log collision, task kept pending ({error.filename})")
-                        outcome = "waiting"
-                    except (ValueError, subprocess.CalledProcessError, OSError) as error:
-                        log(f"{path.name}: {error}")
-                        outcome = "failed"
+                    outcome = task_attempt(path, args.full, lock.fileno(), finish=True)
                     if outcome in ("done", "failed"):
-                        destination = ROOT / outcome / path.name
-                        if destination.exists():
-                            log(f"{path.name}: destination already exists, pending preserved")
-                            atomic(STATE / f"{path.stem}.hold", "destination already exists")
-                            continue
-                        path.rename(destination)
                         if outcome == "failed":
                             mark(path.stem, status="failed", finished_at=iso(time.time()),
                                  next_step=f"az-agents runner retry {path.stem}")

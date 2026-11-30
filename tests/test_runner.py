@@ -1,6 +1,6 @@
 import importlib.util
 import json
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 import os
 import secrets
 import shlex
@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 from zoneinfo import ZoneInfo
@@ -44,6 +45,156 @@ class QueueTests(unittest.TestCase):
     def enqueue(self, extra=""):
         (self.queue / "pending/example.md").write_text(
             f"REPO={self.repo}\nOUTPUT=result\n{extra}\nWork\n")
+
+    def launcher(self, *args, data=None, env=None):
+        return subprocess.run(["bash", RUNNER.with_name("az-agents.sh"), *args],
+                              env=env or self.env, input=json.dumps(data) if data is not None else None,
+                              capture_output=True, text=True, timeout=15)
+
+    def test_launcher_schedule_ticks_in_runner_and_deduplicates(self):
+        from schedule import cron_next, release_due
+
+        (self.queue / "state").mkdir()
+        draft = {"folder": str(self.repo), "prompt": "Test scheduled work", "goal": "Record completion."}
+        due = datetime.now(timezone.utc) + timedelta(seconds=2)
+        result = self.launcher("schedule", "add", "--json", data=draft | {"at": due.isoformat()})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        entry = json.loads(result.stdout)
+        self.assertEqual(self.cli("--once", "--task", "nothing").returncode, 0)
+        self.assertFalse(list((self.queue / "pending").glob("*.md")))
+        time.sleep(max(0, (due - datetime.now(timezone.utc)).total_seconds()) + 0.05)
+        for _ in range(2):
+            self.assertEqual(self.cli("--once", "--task", "nothing").returncode, 0)
+        queued, = (self.queue / "pending").glob("*.md")
+        self.assertIn(entry["id"], queued.stem)
+        self.assertIn(f"OUTPUT=.az/results/{queued.stem}.md", queued.read_text())
+        result = self.launcher("schedule", "add", data=draft | {"cron": "*/5 * * * *"})
+        recurring = json.loads(result.stdout)
+        first = datetime.fromisoformat(recurring["next_at"])
+        self.assertEqual(first.minute % 5, 0)
+        after = first + timedelta(minutes=17)
+        self.assertEqual(len(release_due(self.queue, after)), 1)
+        self.assertEqual(release_due(self.queue, after), [])
+        self.assertEqual(cron_next("0 9 29 2 *", datetime(2026, 3, 1, tzinfo=timezone.utc)),
+                         datetime(2028, 2, 29, 9, tzinfo=timezone.utc))
+        with self.assertRaises(ValueError):
+            cron_next("0 9 30 2 *", first)
+        listing = json.loads(self.launcher("schedule", "list").stdout)["entries"]
+        self.assertNotIn("text", listing[0])
+        self.assertEqual(listing[0]["status"], "queued")
+        self.assertGreater(datetime.fromisoformat(listing[1]["next_at"]), after)
+        self.assertTrue(json.loads(self.launcher("schedule", "remove", data={"id": entry["id"]}).stdout)["removed"])
+        self.assertTrue(queued.is_file())
+
+    def test_launcher_mcp_tools_and_decision_release(self):
+        (self.queue / "state").mkdir()
+        self.enqueue("AGENT=codex\n")
+        self.env["RUNNER_HOMES"] = str(self.queue)
+        self.env["HOME"] = str(self.repo.parent)
+        self.env["XDG_STATE_HOME"] = str(self.repo.parent / "state")
+        self.env["CODEX_CMD"] = "bash -c 'printf ok > result'"
+        secret = secrets.token_urlsafe(32)
+        self.env["XDG_CONFIG_HOME"] = str(self.repo.parent / "config")
+        token_path = Path(self.env["XDG_CONFIG_HOME"]) / "az-agents/ui-token"
+        token_path.parent.mkdir(parents=True)
+        token_path.write_text(secret)
+        document = self.repo / "DECISIONS.md"
+        document.write_text("## D-071 Work\n- Task: example\n"
+                            f"- Question: Choice for {secret}?\n- Option: A\n- Option: B\n"
+                            "- Recommendation: B\n\n## Unrelated\nKeep this.\n")
+        self.assertEqual(self.cli("--once").returncode, 3)
+        self.assertTrue((self.queue / "state/example.hold").exists())
+        process = subprocess.Popen(["bash", RUNNER.with_name("az-agents.sh"), "mcp"],
+                                   env=self.env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, text=True)
+        def close():
+            if process.poll() is None:
+                process.kill()
+            process.communicate(timeout=5)
+
+        self.addCleanup(close)
+        sequence = 0
+
+        def rpc(method, params=None, notification=False):
+            nonlocal sequence
+            sequence += 1
+            request = {"jsonrpc": "2.0", "method": method, "params": params or {}}
+            if not notification:
+                request["id"] = sequence
+            process.stdin.write(json.dumps(request) + "\n")
+            process.stdin.flush()
+            if not notification:
+                wire = process.stdout.readline()
+                self.assertNotIn(secret, wire)
+                response = json.loads(wire)
+                self.assertEqual(response["id"], sequence)
+                return response
+
+        def call(tool, **arguments):
+            return rpc("tools/call", {"name": tool, "arguments": arguments})["result"]
+
+        self.assertEqual(rpc("initialize", {"protocolVersion": "2025-11-25"})["result"]["protocolVersion"], "2025-11-25")
+        rpc("notifications/initialized", notification=True)
+        expected = ("status task_add task_list task_show task_cancel schedule_add schedule_list schedule_remove "
+                    "decisions_list decisions_answer models_list models_pull models_remove services_start "
+                    "services_stop profiles_list profiles_switch doctor_run")
+        tools = rpc("tools/list")["result"]["tools"]
+        self.assertEqual({tool["name"] for tool in tools}, set(expected.split()))
+        self.assertFalse(call("status")["isError"])
+        self.assertTrue(call("task_show", task="example")["structuredContent"]["held"])
+        self.assertTrue(call("task_cancel", task="example", confirm=False)["isError"])
+        self.assertTrue(call("models_remove", name="fixture", confirm="true")["isError"])
+        row, = call("decisions_list")["structuredContent"]["decisions"]
+        self.assertIn("[secret]", row["question"])
+        self.assertEqual(row["options"], ["A", "B"])
+        answer = {"task": "example", "id": row["id"], "revision": row["revision"], "option": 2}
+        self.assertTrue(call("decisions_answer", **answer)["isError"])
+        self.assertTrue(call("decisions_answer", **(answer | {"revision": "stale"}), confirm=True)["isError"])
+        self.assertFalse(call("decisions_answer", **answer, confirm=True)["isError"])
+        self.assertFalse((self.queue / "state/example.hold").exists())
+        self.assertIn("- Answer: 2\n\n## Unrelated\nKeep this.", document.read_text())
+        self.assertFalse(call("decisions_answer", **answer, confirm=True)["isError"])
+        self.assertEqual(call("decisions_list")["structuredContent"]["decisions"], [])
+        result = self.cli("--once")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.queue / "done/example.md").is_file())
+        queued = call("task_add", folder=str(self.repo), title="Local docs", prompt=secret,
+                      goal="Report updates.")["structuredContent"]["task"]
+        self.assertEqual(call("task_show", task=queued)["structuredContent"]["title"], "Local docs")
+        self.assertFalse(call("task_cancel", task=queued, confirm=True)["isError"])
+        self.assertTrue((self.queue / "removed" / (queued + ".md")).is_file())
+
+    def test_mcp_client_install_backs_up_and_preserves_config(self):
+        home = self.repo.parent / "client-home"
+        codex = home / "codex"
+        codex.mkdir(parents=True)
+        claude_config = home / ".claude.json"
+        codex_config = codex / "config.toml"
+        old_claude = '{"unrelated":true}\n'
+        old_codex = '# existing config\nmodel = "example"\n'
+        claude_config.write_text(old_claude)
+        codex_config.write_text(old_codex)
+        env = self.env | {"HOME": str(home), "CODEX_HOME": str(codex), "XDG_STATE_HOME": str(home / "state")}
+        result = self.launcher("mcp", "install", "--target", "all", env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        clients = json.loads(result.stdout)["clients"]
+        for name, previous in (("claude", old_claude), ("codex", old_codex)):
+            backup = Path(clients[name]["backup"])
+            self.assertEqual(backup.read_text(), previous)
+            self.assertEqual(backup.stat().st_mode & 0o777, 0o600)
+        self.assertTrue(json.loads(claude_config.read_text())["unrelated"])
+        self.assertIn("az-ai-center", json.loads(claude_config.read_text())["mcpServers"])
+        self.assertIn(old_codex.rstrip(), codex_config.read_text())
+        self.assertIn("[mcp_servers.az-ai-center]", codex_config.read_text())
+        again = self.launcher("mcp", "install", "--target", "all", env=env)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertTrue(all(not client["changed"] for client in json.loads(again.stdout)["clients"].values()))
+        conflict = '[mcp_servers.az-ai-center]\ncommand = "other"\n'
+        claude_config.write_text(old_claude)
+        codex_config.write_text(conflict)
+        self.assertNotEqual(self.launcher("mcp", "install", "--target", "all", env=env).returncode, 0)
+        self.assertEqual(claude_config.read_text(), old_claude)
+        self.assertEqual(codex_config.read_text(), conflict)
 
     def test_real_limit_reset_timezone_even_on_zero_exit(self):
         zone = ZoneInfo("Europe/Riga")

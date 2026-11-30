@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added local stdio MCP for Claude Code and Codex, with registration from
+  Accounts and a bundled Agent Kit skill. Added JSON task, schedule and
+  decision commands, plus Schedule and Decisions in the web launcher.
+  The Runner queues one-time and recurring tasks and resumes tasks after
+  an answer is recorded in the project's DECISIONS.md.
+
 - Added opt-in web launcher profiles with a top-bar switcher and JSON CLI.
   Profiles select startup components, local AI, agent order and visible sections.
   Switching leaves running tasks and services in place.

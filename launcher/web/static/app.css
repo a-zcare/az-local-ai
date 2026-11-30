@@ -570,3 +570,8 @@ body.solo .sidebar { display: none; }
 .profile-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));
   gap: var(--s3); padding: 0; list-style: none; }
 .profile-list > li { min-width: 0; overflow-wrap: anywhere; }
+
+.work-rows { display: grid; gap: var(--gap, 12px); }
+.work-rows .card { min-width: 0; overflow-wrap: anywhere; }
+.work-form select, .work-form input, .work-form textarea { min-width: 0; max-width: 100%; }
+.work-form [hidden] { display: none; }

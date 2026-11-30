@@ -25,10 +25,10 @@ os.environ.setdefault("AZ_NO_DESKTOP_LAUNCH", "1")  # never open VS Code, termin
 ROOT = Path(__file__).resolve().parents[1]
 SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
-SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
+SECTIONS = ["home", "chat", "images", "agents", "runner", "schedule", "decisions", "skills", "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Backups", "Profiles", "Updates", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Резервные копии", "Профили", "Обновления", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Schedule", "Decisions", "Skills", "Models", "Services", "Accounts", "Setup", "Doctor", "Backups", "Profiles", "Updates", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Расписание", "Решения", "Навыки", "Модели", "Сервисы", "Аккаунты", "Установка", "Доктор", "Резервные копии", "Профили", "Обновления", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -546,6 +546,54 @@ def main():
             page.locator(".nav-item[data-section='settings'] .nav-link").click()
             page.select_option("#set-lang", "en")
             page.locator("html[lang='en']").wait_for()
+            fixture_project = temp / "decision-project"
+            fixture_project.mkdir()
+            subprocess.run(["git", "init", "-q", str(fixture_project)], env=env, check=True)
+            runner_home = Path(env["RUNNER_HOME"])
+            (runner_home / "state").mkdir(parents=True, exist_ok=True)
+            (runner_home / "pending").mkdir(parents=True, exist_ok=True)
+            (runner_home / "pending/task-decision.md").write_text(f"REPO={fixture_project}\n\nReview docs\n")
+            (runner_home / "state/task-decision.hold").write_text("decision: D-321")
+            (fixture_project / "DECISIONS.md").write_text(
+                "## D-321 Docs\n- Task: task-decision\n- Question: Which docs?\n"
+                "- Option: English\n- Option: Both\n- Recommendation: Both\n")
+            page.locator(".nav-item[data-section='schedule'] .nav-link").click()
+            page.locator("#schedule-mode").select_option("cron")
+            page.locator("#schedule-folder").fill(str(fixture_project))
+            page.locator("#schedule-title").fill("Docs every weekday")
+            page.locator("#schedule-prompt").fill("Review the quickstart")
+            page.locator("#schedule-goal").fill("Record stale links")
+            page.locator("#schedule-cron").fill("0 9 * * 1-5")
+            page.locator("#schedule-add").click()
+            row = page.locator("[data-schedule]").filter(has_text="Docs every weekday")
+            row.wait_for()
+            check("Schedule saves UTC cron", "0 9 * * 1-5" in row.inner_text())
+            page.locator(".nav-item[data-section='decisions'] .nav-link").click()
+            decision = page.locator("[data-decision='D-321']")
+            decision.wait_for()
+            check("Decisions show question and recommendation", "Which docs?" in decision.inner_text()
+                  and "Recommendation: Both" in decision.inner_text())
+            for width, height in ((1280, 800), (480, 720)):
+                page.set_viewport_size({"width": width, "height": height})
+                for section, selector in (("schedule", "[data-schedule]"), ("decisions", "[data-decision]")):
+                    page.locator(f".nav-item[data-section='{section}'] .nav-link").click()
+                    page.locator(selector).first.wait_for()
+                    problems = page.evaluate(LAYOUT_JS)
+                    check(f"{section} fixture layout at {width}x{height}", not problems, "; ".join(problems[:5]))
+                    page.screenshot(path=args.out / f"{section}-fixture-{width}x{height}.png")
+            decision.locator("select").select_option("2")
+            page.once("dialog", lambda dialog: dialog.accept())
+            decision.get_by_role("button", name="Record answer").click()
+            decision.wait_for(state="detached")
+            check("Decision answer clears hold", not (runner_home / "state/task-decision.hold").exists()
+                  and "- Answer: 2" in (fixture_project / "DECISIONS.md").read_text())
+            page.locator(".nav-item[data-section='accounts'] .nav-link").click()
+            page.locator("#mcp-target").select_option("claude")
+            page.locator("#mcp-install").click()
+            page.get_by_text("MCP is registered.", exact=False).wait_for()
+            check("Accounts installs MCP to fixture config", "az-ai-center" in
+                  json.loads((temp / ".claude.json").read_text())["mcpServers"])
+            page.set_viewport_size({"width": 1280, "height": 800})
             check("app runs under CSP without errors", not csp_errors, "; ".join(csp_errors[:3]))
             context.close()
 
