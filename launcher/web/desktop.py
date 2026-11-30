@@ -64,7 +64,8 @@ try {
 
 def startup(action):
     if not WSL:
-        raise ValueError("Windows sign-in startup is available from WSL.")
+        import linux_desktop
+        return linux_desktop.startup(action)
     script = (WEB / "startup-windows.ps1").read_text(encoding="utf-8")
     return windows_script(f"$action = '{action}';\n{script}")
 

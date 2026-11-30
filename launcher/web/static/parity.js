@@ -237,14 +237,13 @@ function agentsView() {
           return perform("agent", "local", { value }, event.currentTarget, () => refreshAgentRegistry());
         }, { id: "parity-local-toggle", "aria-describedby": "local-toggle-help", title: t("layout.localHelp") }),
         el("p", { id: "local-toggle-help", class: "help", text: t("layout.localHelp") })),
-      state.parity.windows ? card("signInStartup",
+      card(state.parity.windows ? "signInStartup" : "linuxSignInStartup",
         actions(...["status", "on", "off"].map((option) =>
           actionButton({ status: "check", on: "enableStartup", off: "disableStartup" }[option], (event) =>
             perform("desktop", option, {}, event.currentTarget, (result) => {
               const extra = $("parity-extra");
               if (extra) extra.textContent = p(result.startup);
-            })))))
-        : null)),
+            }))))))),
     agentRegistryView(), reportBox(),
   ];
 }

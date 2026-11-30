@@ -4,7 +4,6 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 from pathlib import Path
 import re
 import shlex
@@ -12,7 +11,7 @@ import shutil
 import subprocess
 import sys
 
-BASE = ("git", "python3", "tmux", "curl", "jq", "unzip")
+BASE = ("git", "python3", "tmux", "curl", "jq", "unzip", "script", "ss")
 GEMMA = "gemma3:1b"
 KIT_REF = "d93f8dc23458ded9be279e0b65b9b2e40d25e92c"
 # The published installer's skill inventory at KIT_REF, used for offline checks.
@@ -82,7 +81,7 @@ def works(*argv):
 
 
 def wsl_host():
-    return bool(os.getenv("WSL_DISTRO_NAME")) or "microsoft" in platform.release().lower()
+    return bool(os.getenv("WSL_DISTRO_NAME")) or bool(os.getenv("WSL_INTEROP"))
 
 
 def wsl_state():
@@ -205,6 +204,7 @@ def check():
         "aider": (tool_state("aider"), {}),
     }
     steps = []
+    package_manager = "apt" if apt_system() else "dnf" if shutil.which("dnf") else None
     for step in SOURCES:
         status, details = rows[step]
         state = ("ok" if status in {"ready", "signed-in", "na"} else
@@ -216,9 +216,14 @@ def check():
         if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
             action = None
         source = "https://code.visualstudio.com/docs/remote/wsl" if step == "vscode" and wsl_host() else SOURCES[step]
+        if package_manager == "dnf" and step in {"base", "github"}:
+            source = "https://docs.fedoraproject.org/en-US/quick-docs/dnf/"
+        if status == "missing" and package_manager == "dnf" and step in {"docker", "vscode"}:
+            action = None  # The linked official instructions cover system-specific repositories.
         steps.append({"id": step, "status": status, "state": state, "details": details, "action": action,
                       "optional": step in OPTIONAL, "source": source})
-    return {"steps": steps, "resume": next((item["id"] for item in steps
+    return {"platform": "wsl" if wsl_host() else "linux", "package_manager": package_manager,
+            "steps": steps, "resume": next((item["id"] for item in steps
                                             if item["state"] != "ok" and not item["optional"]), None)}
 
 
@@ -294,11 +299,13 @@ fi''')
 
 def install_script(step, details):
     if step == "base":
-        missing = " ".join(name for name in BASE if name in details["missing"])
+        missing = [name for name in BASE if name in details["missing"]]
         if apt_system():
-            return f"sudo apt-get update\nsudo apt-get install {missing}"
+            packages = {"script": "util-linux", "ss": "iproute2"}
+            return "sudo apt-get update\nsudo apt-get install " + " ".join(packages.get(name, name) for name in missing)
         if shutil.which("dnf"):
-            return f"sudo dnf install {missing}"
+            packages = {"script": "/usr/bin/script", "ss": "iproute"}
+            return "sudo dnf install " + " ".join(packages.get(name, name) for name in missing)
     if step == "node":
         return node_install()
     if step == "codex":

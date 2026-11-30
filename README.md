@@ -24,6 +24,31 @@ You can also download the installer source ZIP and its SHA256 file from the rele
 
 The installer builds the Windows EXE and creates shortcuts on the Desktop and in Start. Open **AZ AI Center** from a shortcut or double-click `%LOCALAPPDATA%\AZ AI Center\AZ AI Center.exe` in Explorer outside the agent sandbox. It uses the WSL distribution where you ran setup. For immediate CLI use in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`.
 
+## Linux
+
+On Ubuntu 24.04, Debian 12 or later, or Fedora, run `bash install.sh` as your regular
+user from a verified checkout. The installer uses apt or dnf with sudo as needed and
+creates a Python venv with pywebview and the system WebKitGTK libraries. Open
+**AZ AI Center** from the applications menu. The tray uses Ayatana AppIndicator and
+needs a desktop panel with StatusNotifierItem support, such as KDE Plasma or GNOME
+with an AppIndicator extension. Closing the window exits it when the tray is unavailable. Enter the local GGUF path
+in Models. For separate tabs, open the launcher in your browser from the tray.
+
+Open **Setup** for agent and service prerequisites. Sign-in startup is off by default.
+To enable it, use **Agents → Start AZ AI Center at Linux sign-in** or
+`az-agents ui startup on`. Use `status` or `off` in place of `on` to check or disable it.
+This uses the systemd user manager and needs a desktop that activates
+`graphical-session.target`. Changes take effect at the next graphical login.
+
+For a headless install, use `bash install.sh --browser-only` and
+`az-agents ui ensure`. The latter returns the local URL with a private sign-in token.
+The CLI is installed in `~/.local/bin` when no existing AZ CLI owns that location.
+For an existing CLI, use
+`"${XDG_DATA_HOME:-$HOME/.local/share}/az-ai-center/web/az-agents.sh"` to select this
+runtime explicitly. Use **Updates** to check manually or roll back. Close and reopen
+the window to load the selected version. Run `bash install.sh --uninstall` to remove
+the launcher, venv, desktop entry and user unit while keeping settings and queues.
+
 ## First run and agents
 
 1. Install one or both cloud CLIs inside WSL and sign in. For Claude Code, run `curl -fsSL https://claude.ai/install.sh | bash` and `claude auth login`. For Codex with Node.js/npm, run `npm install -g @openai/codex` and `codex login`. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex CLI](https://developers.openai.com/codex/cli)

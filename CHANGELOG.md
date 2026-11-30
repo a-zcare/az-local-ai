@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added native Linux installation via apt or dnf, a WebKitGTK desktop window,
+  a Linux application shortcut and AppIndicator tray, and opt-in systemd user
+  startup. Browser-only installation and the loopback CLI work without a
+  desktop session.
+
 - Added local stdio MCP for Claude Code and Codex, with registration from
   Accounts and a bundled Agent Kit skill. Added JSON task, schedule and
   decision commands, plus Schedule and Decisions in the web launcher.

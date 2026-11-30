@@ -814,11 +814,18 @@ def stop():
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", nargs="?", default="serve", choices=("serve", "ensure", "url", "status", "stop"))
+    parser.add_argument("action", nargs="?", default="serve", choices=("serve", "ensure", "url", "status", "stop", "startup"))
+    parser.add_argument("startup_action", nargs="?", choices=("status", "on", "off"))
     parser.add_argument("--port", type=int)
     parser.add_argument("--view", choices=settings.SECTIONS)
     args = parser.parse_args(argv)
     os.umask(0o077)
+    if args.action == "startup":
+        result = parity.desktop.startup(args.startup_action or "status")
+        print(json.dumps({"startup": result}))
+        return int(result == "startupUnavailable")
+    if args.startup_action:
+        parser.error("startup_action is only valid with startup")
     if args.action == "serve":
         return serve(args.port)
     if args.action == "ensure":
