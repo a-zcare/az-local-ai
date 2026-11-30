@@ -11,8 +11,8 @@ import sys
 import tempfile
 from uuid import uuid4
 
-SECTIONS = ("home", "chat", "images", "agents", "runner", "skills", "models", "services",
-            "accounts", "schedule", "decisions", "setup", "doctor", "backups", "profiles", "updates", "settings")
+SECTIONS = ("home", "chat", "images", "agents", "runner", "schedule", "decisions", "skills",
+            "models", "services", "accounts", "setup", "doctor", "backups", "profiles", "updates", "settings")
 REQUIRED = ("home", "profiles", "settings")
 SERVICES = ("ollama", "qdrant", "searxng", "open-webui", "comfyui", "n8n", "litellm", "mcp")
 AI_SERVICES = {"ollama", "open-webui", "comfyui", "litellm"}

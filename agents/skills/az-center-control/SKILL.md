@@ -10,3 +10,5 @@ Read `status` first. Select one of the configured Runner homes if the user is wo
 Use `decisions_list` to show the question, choices and recommendation. Obtain the user's explicit choice before calling `decisions_answer` with its task, decision ID, revision, one-based option and `confirm: true`. Ask for explicit confirmation before calling `task_cancel` or `models_remove` with `confirm: true`. Never infer approval from an agent's recommendation. Keep credentials out of task prompts and decision text.
 
 Use the same JSON arguments on standard input with `az-agents task|schedule|decisions ACTION --json` if MCP is unavailable. Prefer a read-only `doctor_run` before troubleshooting changes.
+
+To request a decision during a queued task, add a unique `## D-123 …` section to the project’s DECISIONS.md. Include `- Task: <queue ID>`, `- Question: …`, a separate `- Option: …` per choice and `- Recommendation: …`. Leave the Answer field for the user.
