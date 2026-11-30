@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added Models to the web launcher, with local Ollama inventory, disk and VRAM,
+  download previews and progress, Hugging Face links, GGUF import, confirmed
+  removal and a shared Qwen AUTO default.
+
 - Added a shared agent registry for Runner and interactive AUTO, with model selection,
   fallback order, cooldown, attempt limits, custom command adapters and paid Codex API
   adapters. Paid API use is opt-in, including an explicit gate for critical tasks.

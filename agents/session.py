@@ -257,7 +257,15 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             data = json.loads(SESSION.read_text()) if SESSION.exists() else None
             if sys.argv[1:] == ["stop-all"]:
-                stop_all(data)
+                from models import job_lock
+                try:
+                    model_lock = job_lock()
+                except BlockingIOError:
+                    raise RuntimeError("Wait for the current model operation to finish.") from None
+                try:
+                    stop_all(data)
+                finally:
+                    os.close(model_lock)
             elif sys.argv[1:] == ["resume-all"]:
                 resume_all(data)
             elif sys.argv[1:] == ["stop-runner"]:

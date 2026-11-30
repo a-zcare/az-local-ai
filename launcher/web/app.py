@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 import webbrowser
+from urllib.parse import urlsplit
 
 HERE = Path(__file__).resolve().parent
 TITLE = "AZ AI Center (new)"
@@ -103,13 +104,28 @@ class Api:
 
     def __init__(self, base):
         self._base = base
+        self._window = None
+
+    def choose_gguf(self):
+        import webview
+        current = urlsplit(self._window.get_current_url() or "")
+        base = urlsplit(self._base)
+        if (current.scheme, current.netloc) != (base.scheme, base.netloc):
+            return None
+        files = self._window.create_file_dialog(
+            webview.FileDialog.OPEN, file_types=("GGUF models (*.gguf)",),
+        )
+        return str(files[0]) if files else None
 
     def open_window(self, view, title=""):
         import webview
         if not str(view).isalnum():
             return False
-        webview.create_window(f"{title or view} — {TITLE}", section_url(self._base, view),
-                              width=1100, height=760, min_size=(480, 420))
+        api = Api(self._base)
+        api._window = webview.create_window(
+            f"{title or view} — {TITLE}", section_url(self._base, view), js_api=api,
+            width=1100, height=760, min_size=(480, 420),
+        )
         return True
 
 
@@ -142,7 +158,9 @@ def start_tray(window, base, state):
 def run_window(base, view, smoke):
     import webview
     url = section_url(base, view) if view else base
-    window = webview.create_window(TITLE, url, js_api=Api(base), width=1280, height=800, min_size=(480, 420))
+    api = Api(base)
+    window = webview.create_window(TITLE, url, js_api=api, width=1280, height=800, min_size=(480, 420))
+    api._window = window
     state = {"quitting": False, "tray": None}
 
     def on_closing():
@@ -170,10 +188,12 @@ def run_window(base, view, smoke):
                     "title": window.evaluate_js("document.title"),
                     "nav": window.evaluate_js("document.querySelectorAll('.nav-item').length"),
                     "agents": window.evaluate_js("document.querySelectorAll('#agents-chips .chip').length"),
+                    "models": window.evaluate_js("!!document.querySelector('#models-source')"),
+                    "model_picker": window.evaluate_js("typeof window.pywebview?.api?.choose_gguf === 'function'"),
                     "url_has_token": "token=" in (window.get_current_url() or ""),
                     "gui": getattr(webview, "renderer", None) or os.environ.get("PYWEBVIEW_GUI", ""),
                 }
-                if result["ok"] and result["agents"]:
+                if result["ok"] and result["agents"] and (view != "models" or result["models"] and result["model_picker"]):
                     break
             except Exception as error:  # page not ready yet
                 result = {"ok": False, "error": str(error)}

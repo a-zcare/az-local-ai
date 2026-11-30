@@ -69,6 +69,13 @@ inspect observed timing and quota events. **New task** previews the Markdown bef
 it to `pending/`. **Plans** and **Scenarios** preview work before it is queued. You can detach
 the section from the sidebar. [Runner controls, configuration and data sources](launcher/web/README.md#runner)
 
+## Models in the web launcher
+
+Open **Models** in **AZ AI Center (new)** to see the local Ollama catalog, free disk
+space and available VRAM. Check the size before installing a library model, a
+Hugging Face GGUF model or a GGUF file from Windows, WSL or Linux. Models can be
+removed with confirmation or selected as the Qwen AUTO default. [Models guide](launcher/web/README.md#models)
+
 ## Update or remove
 
 Close AZ AI Center from its tray menu. Run `bash install.sh` from the verified release you want to install. Existing agent settings, skills, queue, Windows settings and optional stack data are kept. To roll back, rerun the previous release installer. Windows program files are also backed up in the app directory on update.

@@ -45,7 +45,7 @@ with Windows 11 and needs no compiled helper.
   Its Open WebUI instance gets a local ComfyUI connection at `http://127.0.0.1:8190`
   and the repo’s Fast workflow. The default is DreamShaper XL Turbo at 768×768,
   six steps and one image. Install the checkpoint in `ComfyUI/models/checkpoints`.
-  The launcher does not download models. The stack controller starts a native
+  The Images section does not download checkpoints. The stack controller starts a native
   ComfyUI process with `--lowvram` when no matching user service manages it.
 - For an existing Open WebUI stack, use **Chat → Open image settings** as an Open WebUI
   administrator. The new stack initializer does not overwrite existing Compose files
@@ -168,6 +168,36 @@ queues opens a separate window when pop-outs are enabled in Settings.
 The backend command is `az-agents runner-window ACTION` with a JSON object on
 stdin and JSON on stdout. It uses the selected `RUNNER_HOME`. Task files remain
 compatible with the [existing queue format](../../agents/README.md#очередь).
+
+## Models
+
+The catalog shows each local Ollama model's size and last modified time. The
+Qwen marker shows the shared AUTO default. LiteLLM and Open WebUI markers use
+the local stack configuration. An Open WebUI availability marker means the
+configured Ollama connection can offer the model. Open WebUI's own per-user
+choices and filters are managed in Open WebUI.
+
+Choose **Ollama library**, **Hugging Face**, or **GGUF file**, then **Check size**.
+A Hugging Face repository URL or `hf.co/user/repo[:quant]` selects a quantization.
+For a GGUF in the root of the default branch, a `/blob/main/…` file
+link selects its filename as the Ollama tag. The desktop file picker selects a
+local GGUF. In the browser you can paste the full path. In WSL, Windows drive
+paths and paths in the launcher's WSL distribution are supported. The file
+stays on your computer and is imported into Ollama with a temporary Modelfile.
+
+The estimate uses the registry's model layers or the GGUF file size, and can
+overestimate disk usage when blobs are shared. **Start installation** becomes
+available after the size and free space are known. Disk space refers to the
+Ollama store filesystem, which can be inside WSL. If Ollama uses a custom
+storage path that the launcher cannot determine, set `AZ_OLLAMA_MODELS_DIR`
+in the az-agents config to the actual store path. VRAM is shown for GPUs that
+report dedicated memory through NVIDIA or Linux AMD interfaces. The current
+installation is visible in the top bar and can finish while the window is
+closed, as long as WSL/Linux remains running.
+
+Selecting a Qwen AUTO default updates the agent registry. Existing agent
+order, role and scenario settings still govern when AUTO can use Qwen.
+Review the model publisher's terms before installing a model.
 
 ## Save and resume a session
 

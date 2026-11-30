@@ -251,6 +251,21 @@ esac""",
         self.assertEqual(self.call(library, "PUT", invalid, header)[0], 400)
         self.assertEqual(stat.S_IMODE((path.parent / "roles.json").stat().st_mode), 0o600)
 
+    def test_models_routes_respect_interface_settings(self):
+        route = "/api/models/"
+        headers = {"X-AZ-UI": "1"}
+        self.assertEqual(self.call(route + "job", auth=None)[0], 401)
+        self.assertEqual(json.loads(self.call(route + "job")[2]), {"job": None})
+        status, _, _ = self.call("/api/ui", "PUT", {"sections": {"models": False}}, headers)
+        self.assertEqual(status, 200)
+        try:
+            for action in ("list", "job"):
+                self.assertEqual(self.call(route + action)[0], 403)
+            for action in ("preview", "start", "default", "remove"):
+                self.assertEqual(self.call(route + action, "POST", {}, headers)[0], 403)
+        finally:
+            self.call("/api/ui", "PUT", {"sections": {"models": True}}, headers)
+
     def test_accounts_status_and_private_key_lifecycle(self):
         path = "/api/accounts/"
         headers = {"X-AZ-UI": "1"}
@@ -434,9 +449,10 @@ class Translations(unittest.TestCase):
         used |= {f"accounts.{key}" for key in re.findall(r'\baw\("([\w.]+)"', accounts + script)}
         runner = (STATIC / "runner.js").read_text()
         used |= {f"runnerWindow.{key}" for key in re.findall(r'\brw\("([\w.]+)"', runner)}
+        models = (STATIC / "models.js").read_text()
+        used |= {f"models.{key}" for key in re.findall(r'\bmw\("([\w.]+)"', models)}
         sections = re.findall(r'"(\w+)"', re.search(r"const SECTIONS = \[(.*?)\]", script).group(1))
         used |= {f"nav.{name}" for name in sections}
-        used |= {f"stub.{name}" for name in sections if name != "home"}
         used |= {f"agent.{name}" for name in ("running", "ok", "unknown", "off", "quota", "auth", "network",
                                                "execution", "unavailable")}
         self.assertEqual(len(sections), 10)

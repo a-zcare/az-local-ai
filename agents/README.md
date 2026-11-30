@@ -295,3 +295,16 @@ services start through the existing Local AI service controller when needed.
 Cloud execution remains available when Local AI is off or enrichment fails.
 Reindexing replaces obsolete chunks in the project's managed collection. Treat
 the Qdrant storage and local report directory as private project data.
+
+### Local Ollama models
+
+`az-agents models list` shows the inventory and resources. `az-agents models job`
+shows progress and the most recent result. All subcommands return JSON.
+
+Pass a JSON object on standard input for changes. Use `models preview` with
+`source` (`ollama`, `hf` or `gguf`) and `value` (model, link or local path).
+For GGUF, also pass the destination `name`. To run `models start`, send the same
+fields plus `size` and `name_checked` from the preview's `size` and `name`.
+`models default` takes the installed `name` and writes the Qwen AUTO default to
+the shared agent registry. `models remove` takes the installed `name` and
+requires `confirm: true`.
