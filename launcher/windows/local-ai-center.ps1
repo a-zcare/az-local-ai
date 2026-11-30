@@ -5,7 +5,7 @@ Add-Type -AssemblyName System.Drawing
 
 $form = New-Object System.Windows.Forms.Form
 $form.Text = "AZ AI Center 3.0"
-$form.ClientSize = New-Object System.Drawing.Size(650,808)
+$form.ClientSize = New-Object System.Drawing.Size(650,850)
 $form.AutoScroll = $false
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::Dpi
 $appIcon = Join-Path $PSScriptRoot 'local-ai-center.ico'
@@ -236,21 +236,23 @@ Add-Label "AZ AI CENTER 3.0" 20 12 19
 Add-Label "Windows / WSL / Ollama / Claude / Codex" 22 46 9
 
 Add-Label "SERVER CONTROL" 20 220 10
-Add-Button "Start Ollama" 485 202 145 "#374151" { Run-AI "only-ollama" }
 
-Add-Button "Start AI" 20 248 145 "#166534" {
+# Ряд управления: 5 кнопок по 114 px (Start Ollama раньше стоял на y=202 и залезал под панель статуса)
+Add-Button "Start Ollama" 20 248 114 "#374151" { Run-AI "only-ollama" }
+
+Add-Button "Start AI" 144 248 114 "#166534" {
     Run-AI "start"
 }
 
-Add-Button "Start ALL" 175 248 145 "#166534" {
+Add-Button "Start ALL" 268 248 114 "#166534" {
     Run-AI "all"
 }
 
-Add-Button "Restart AI" 330 248 145 "#374151" {
+Add-Button "Restart AI" 392 248 114 "#374151" {
     Run-AI "restart"
 }
 
-Add-Button "Stop (keep Ollama)" 485 248 145 "#991B1B" {
+Add-Button "Stop AI" 516 248 114 "#991B1B" {
     $answer = [System.Windows.Forms.MessageBox]::Show(
         "Stop local AI services and unload local models? Shared Ollama stays running.",
         "Confirm",
@@ -528,7 +530,7 @@ function Update-AgentLamps([string]$out) {
         } elseif ($line -match 'auth|network') {
             $message = $Matches[0]; $color = [Drawing.Color]::Salmon
         } elseif ($line -match 'available at|модель установлена') {
-            $message = if ($k -eq 'qwen') { 'Ready' } else { 'Last check OK' }
+            $message = if ($k -eq 'qwen') { 'Ready' } else { 'OK' }
             $color = [Drawing.Color]::LightGreen
         } elseif ($line -match 'недоступны') {
             $message = 'Unavailable'; $color = [Drawing.Color]::Salmon
@@ -696,13 +698,13 @@ Add-Button "AI Guide" 434 698 196 "#164E63" {
 }
 
 $state = New-Object System.Windows.Forms.Label
-$state.Location = New-Object System.Drawing.Point(20,742)
+$state.Location = New-Object System.Drawing.Point(20,786)
 $state.Size = New-Object System.Drawing.Size(610,22)
 $state.Text = 'Ready'
 $state.AutoEllipsis=$true
 $form.Controls.Add($state)
 $progress=New-Object System.Windows.Forms.Panel
-$progress.Location=New-Object System.Drawing.Point(20,769)
+$progress.Location=New-Object System.Drawing.Point(20,812)
 $progress.Size=New-Object System.Drawing.Size(610,8)
 
 $progress.Visible=$false
@@ -723,7 +725,7 @@ $animation.Add_Tick({
 })
 $animation.Start()
 $detail=New-Object System.Windows.Forms.Label
-$detail.Location=New-Object System.Drawing.Point(20,780)
+$detail.Location=New-Object System.Drawing.Point(20,823)
 $detail.Size=New-Object System.Drawing.Size(610,20)
 $detail.Text=""
 $detail.Visible=$true
@@ -879,15 +881,26 @@ if ($SmokeTest) {
         $waitingPassed = $script:lamps['Claude'].Text -match 'auth' -and
             $script:lamps['Codex GPT'].Text -match 'network' -and $script:lamps['Codex Qwen'].Text -match 'Ready' -and
             $agentTip.GetToolTip($queueLabel) -match 'decision'
-        $script:smokePassed = $hidden -and $form.Visible -and $pathsPassed -and $activePassed -and $waitingPassed
+        # Раскладка: кнопки не пересекают панель статуса и друг друга
+        $buttons = @($form.Controls | Where-Object { $_ -is [Windows.Forms.Button] -and $_.Visible })
+        $layoutPassed = -not ($buttons | Where-Object { $_.Bounds.IntersectsWith($panel.Bounds) -or $_.Bounds.IntersectsWith($state.Bounds) -or
+            $_.Bounds.IntersectsWith($detail.Bounds) -or $_.Bounds.Bottom -gt $form.ClientSize.Height })
+        for ($a = 0; $a -lt $buttons.Count; $a++) { for ($b = $a + 1; $b -lt $buttons.Count; $b++) {
+            if ($buttons[$a].Bounds.IntersectsWith($buttons[$b].Bounds)) { $layoutPassed = $false } } }
+        if ($env:AZ_SMOKE_SHOT) {
+            $bmp = New-Object Drawing.Bitmap($form.Width, $form.Height)
+            $form.DrawToBitmap($bmp, (New-Object Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+            $bmp.Save($env:AZ_SMOKE_SHOT, [Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        }
+        $script:smokePassed = $hidden -and $form.Visible -and $pathsPassed -and $activePassed -and $waitingPassed -and $layoutPassed
         $form.Close()
     })
     $smoke.Start()
 } else { $tray.Visible = $true }
 [void]$form.ShowDialog()
 if ($SmokeTest) {
-    if (-not $script:smokePassed) { throw 'Minimize / restore smoke test failed' }
-    'Window opened, minimized, restored and closed. Windows/WSL path conversion and agent states passed.' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
+    if (-not $script:smokePassed) { throw 'Smoke test failed (window, lamps or layout overlap)' }
+    'Window opened, minimized, restored and closed. Windows/WSL path conversion, agent states and button layout passed.' | Set-Content (Join-Path $PSScriptRoot 'smoke-result.txt')
 }
 $tray.Dispose()
 $trayMenu.Dispose()
