@@ -22,7 +22,7 @@ REPOSITORY = "a-zcare/az-local-ai"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 MARKER = ".az-center-web-runtime"
 VERSION_FILE = "launcher/web/version.json"
-VERSION = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-([0-9]{1,8}))?")
+VERSION = re.compile(r"v?(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})(?:-([0-9]{1,8})(?:([a-z]{1,4})([0-9]{0,8}))?)?")
 RUNTIME_ID = re.compile(r"runtime\.[A-Za-z0-9_]+")
 RELEASE_HOSTS = {"api.github.com", "github.com", "release-assets.githubusercontent.com",
                  "objects.githubusercontent.com"}
@@ -42,8 +42,9 @@ def version_key(value):
     match = VERSION.fullmatch(value) if isinstance(value, str) else None
     if not match:
         raise UpdateError("version")
-    major, minor, patch, legacy_build = match.groups()
-    return int(major), int(minor), int(patch), legacy_build is None, int(legacy_build or 0)
+    major, minor, patch, legacy_build, variant, variant_build = match.groups()
+    return (int(major), int(minor), int(patch), legacy_build is None,
+            int(legacy_build or 0), variant or "", int(variant_build or 0))
 
 
 def release_tag(value):

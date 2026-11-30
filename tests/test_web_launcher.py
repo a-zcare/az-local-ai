@@ -584,7 +584,7 @@ class WebUpdateTests(unittest.TestCase):
         (self.previous / updates.VERSION_FILE).unlink()
         server = self.previous / "launcher/web/server.py"
         server.write_text(server.read_text().replace("VERSION = updates.runtime_version(CENTER_ROOT)",
-                                                     'VERSION = "0.1.0-22"'))
+                                                     'VERSION = "0.1.0-18a4"'))
         (self.previous / updates.MARKER).touch()
         self.installation.link.symlink_to(self.previous)
         self.asset = updates.asset_name(self.tag)
@@ -631,7 +631,7 @@ class WebUpdateTests(unittest.TestCase):
             self.assertEqual(updates.release_info(self.tag)["status"], "current")
             self.assertEqual(updates.release_info("v3.1.0")["status"], "current")
         with self.fake_transport(names=[]):
-            self.assertEqual(updates.release_info("0.1.0-22")["status"], "no-package")
+            self.assertEqual(updates.release_info("0.1.0-18a4")["status"], "no-package")
 
     def test_verified_update_and_rollback_preserve_app_and_settings(self):
         original_agent = (self.previous / "agents/README.md").read_bytes()
@@ -643,7 +643,7 @@ class WebUpdateTests(unittest.TestCase):
         self.assertEqual((installed / "launcher/web/README.md").read_bytes(), b"updated launcher")
         cli = ["bash", str(ROOT / "agents/az-agents.sh"), "update"]
         result = json.loads(subprocess.check_output(cli + ["list"], env=self.env))
-        self.assertEqual([entry["version"] for entry in result["versions"]], [self.tag, "0.1.0-22"])
+        self.assertEqual([entry["version"] for entry in result["versions"]], [self.tag, "0.1.0-18a4"])
         result = json.loads(subprocess.check_output(cli + ["rollback", self.previous.name], env=self.env))
         self.assertEqual(result["status"], "rolled-back")
         self.assertEqual(self.installation.current(), self.previous)
@@ -672,7 +672,7 @@ class WebUpdateTests(unittest.TestCase):
                                   data=json.dumps({"runtime": self.previous.name}).encode(),
                                   headers={"Authorization": f"Bearer {token}", "X-AZ-UI": "1"})
                 with OPENER.open(request, timeout=20) as response:
-                    self.assertEqual(json.load(response)["installed"], "0.1.0-22")
+                    self.assertEqual(json.load(response)["installed"], "0.1.0-18a4")
                 self.assertEqual(process.wait(timeout=10), 0)
             finally:
                 if process.poll() is None:

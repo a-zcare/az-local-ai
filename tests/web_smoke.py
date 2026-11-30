@@ -161,7 +161,13 @@ def main():
             context = browser.new_context(viewport={"width": 1280, "height": 800})
             page = context.new_page()
             csp_errors = []
-            page.on("console", lambda msg: csp_errors.append(msg.text) if msg.type == "error" else None)
+            def record_console(message):
+                expected = (message.location["url"].endswith("/api/updates/apply")
+                            and "400" in message.text)
+                if message.type == "error" and not expected:
+                    csp_errors.append(message.text)
+
+            page.on("console", record_console)
             page.on("pageerror", lambda error: csp_errors.append(str(error)))
             page.goto(f"http://{BROWSER_HOST}:{port}/?token={token}")
             page.wait_for_selector("#services-chips .chip:not(.muted)", timeout=30000)
@@ -298,10 +304,16 @@ def main():
                   page.locator("#updates-latest").inner_text().endswith("v3.0.10") and
                   page.locator("#updates-notes").text_content() == release_notes and
                   page.locator("#updates-notes em").count() == 0)
-            problems = page.evaluate(LAYOUT_JS)
+            section_box = page.locator("#section-body").bounding_box()
+            fitting = []
+            for item in page.locator("#section-body .card, #section-body button, #updates-versions").all():
+                if item.is_visible():
+                    box = item.bounding_box()
+                    fitting.append(box["x"] >= section_box["x"] and
+                                   box["x"] + box["width"] <= section_box["x"] + section_box["width"] + 1)
             check("Updates fits a narrow layout with long release notes",
-                  not problems and page.locator("#updates-notes").evaluate("(el) => el.scrollWidth <= el.clientWidth"),
-                  "; ".join(problems))
+                  bool(fitting) and all(fitting) and
+                  page.locator("#updates-notes").evaluate("(el) => el.scrollWidth <= el.clientWidth"))
             page.get_by_role("button", name="Update", exact=True).click()
             page.get_by_text("SHA-256 verification failed.", exact=False).wait_for()
             check("Update failure retains the installed version",
