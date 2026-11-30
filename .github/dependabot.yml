@@ -6,9 +6,19 @@ updates:
       interval: "weekly"
   - package-ecosystem: "pip"
     directory: "/integrations/voice"
+    ignore:
+      # The current spaCy stack requires Thinc 8.3 and curated-tokenizers 0.0.
+      - dependency-name: "thinc"
+        versions: [">=10,<11"]
+      - dependency-name: "curated-tokenizers"
+        versions: [">=2,<3"]
     schedule:
       interval: "weekly"
   - package-ecosystem: "pip"
     directory: "/integrations/documents"
+    ignore:
+      # The current PaddleX OCR extra requires OpenCV Contrib 4.10.
+      - dependency-name: "opencv-contrib-python"
+        versions: [">=5,<6"]
     schedule:
       interval: "weekly"
