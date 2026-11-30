@@ -13,3 +13,5 @@ Program updates are opt-in. A configured HTTPS feed is a trust anchor for its re
 On the Linux filesystem the installer restricts the data directory to the product user, and the stack and snapshot commands use a private umask. Backups saved to Windows inherit Windows directory permissions. Keep snapshots and their checksum sidecars in an ACL-protected folder.
 
 Build 3 pins the CPU PyTorch wheel digest, Kokoro assets to an upstream revision, and the Silero package to a SHA256. Silero's publisher package contains executable model code. Only the expected package is opened. Dependencies fetched during provisioning also depend on the integrity of their upstream repositories and release channels.
+
+If GitHub displays **Security → Report a vulnerability**, use it for confidential reports.
