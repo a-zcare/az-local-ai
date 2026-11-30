@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 RUNNER = Path(__file__).resolve().parents[1] / "agents/runner.py"
@@ -170,6 +171,10 @@ class QueueTests(unittest.TestCase):
         original = runner.last_attempt
         self.addCleanup(setattr, runner, "last_attempt", original)
         runner.last_attempt = lambda name, counter: 0
+        # Run in-process: make the agent command available without a real codex binary.
+        environment = mock.patch.dict(os.environ, {"CODEX_CMD": "bash -c true"})
+        environment.start()
+        self.addCleanup(environment.stop)
         (logs / "example.codex.1.log").write_text("earlier\n")
         runner.ROOT, runner.STATE, runner.LOGS = self.queue, self.queue / "state", logs
         (self.queue / "state").mkdir()
