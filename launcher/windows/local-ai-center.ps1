@@ -17,6 +17,17 @@ $form.BackColor = [System.Drawing.Color]::FromArgb(21,25,35)
 $form.ForeColor = [System.Drawing.Color]::White
 $form.Font = New-Object System.Drawing.Font("Segoe UI",10)
 
+$script:wslDistroArgs = @()
+$distroFile = Join-Path $PSScriptRoot 'wsl-distro.txt'
+if (Test-Path -LiteralPath $distroFile) {
+    $distro = [IO.File]::ReadAllText($distroFile).Trim()
+    if ($distro) { $script:wslDistroArgs = @('--distribution', $distro) }
+}
+$userFile = Join-Path $PSScriptRoot 'wsl-user.txt'
+if (Test-Path -LiteralPath $userFile) {
+    $linuxUser = [IO.File]::ReadAllText($userFile).Trim()
+    if ($linuxUser) { $script:wslDistroArgs += @('--user', $linuxUser) }
+}
 $script:sessions = @{}
 $script:worker = $null
 $script:pendingUrl = ''
@@ -75,7 +86,7 @@ $handler = New-Object System.Net.Http.HttpClientHandler
 $handler.UseProxy = $false
 $script:http = New-Object System.Net.Http.HttpClient($handler)
 $script:http.Timeout = [TimeSpan]::FromSeconds(3)
-$script:healthPaths = @{Ollama='/api/tags'; 'Open WebUI'='/health'; ComfyUI='/system_stats'; LiteLLM='/health/readiness'; MCP='/filesystem/openapi.json'; Qdrant='/'; n8n='/healthz'; SearXNG='/'}
+$script:healthPaths = @{Ollama='/api/tags'; 'Open WebUI'='/health'; ComfyUI='/system_stats'; LiteLLM='/health/readiness'; MCP='/docs'; Qdrant='/'; n8n='/healthz'; SearXNG='/'}
 $script:targets = @{
     start=@('Ollama','Open WebUI','LiteLLM','MCP','Qdrant','n8n','SearXNG')
     all=@('Ollama','Open WebUI','LiteLLM','MCP','Qdrant','n8n','SearXNG','ComfyUI')
@@ -90,9 +101,9 @@ function Run-AI {
     if ($Action -eq 'dev') {
         if ($script:sessions.ContainsKey('Aider') -and -not $script:sessions['Aider'].HasExited) { return }
         $project = Convert-ToWslPath $agentDir.Text.Trim()
-        if (-not $project) { $project = '~/local-ai/workspace' }
+        if (-not $project) { $project = '~' }
         $backend = $script:azAgents + ' aider --dir ' + (Quote-Bash $project)
-        $script:sessions['Aider'] = Start-Process wsl.exe -PassThru -ArgumentList (Join-Args @('--exec','/bin/bash','-lc',$backend))
+        $script:sessions['Aider'] = Start-Process wsl.exe -PassThru -ArgumentList (Join-Args ($script:wslDistroArgs + @('--exec','/bin/bash','-lc',$backend)))
         return
     }
     if ($Action -eq 'images') { $Action='images-async' }
@@ -140,7 +151,7 @@ $timer.Add_Tick({
             if (-not $script:targets.ContainsKey($action) -and $action -notin @('status','logs','help')) { throw "Unknown action: $action" }
             $psi=New-Object System.Diagnostics.ProcessStartInfo
             $psi.FileName='wsl.exe'
-            $psi.Arguments = Join-Args @('--exec', '/bin/bash', '-lc', ('exec "$HOME/local-ai/ai.sh" ' + $action))
+            $psi.Arguments = Join-Args ($script:wslDistroArgs + @('--exec', '/bin/bash', '-lc', ($script:azAgents + ' stack ' + $action)))
             $psi.UseShellExecute=$false
             $psi.CreateNoWindow=$true
             $psi.RedirectStandardOutput=$true
@@ -157,7 +168,7 @@ $timer.Add_Tick({
         $op=$script:current
         $elapsed=[int]([datetime]::Now-$op.Started).TotalSeconds
         $names=@($script:targets[$op.Action] | Where-Object { $_ })
-        $waiting=@($names | Where-Object { if ($op.Action -eq 'stop') { -not $script:online.ContainsKey($_) -or $script:online[$_] } else { -not ($script:online[$_] -and $script:ready[$_]) } })
+        $waiting=@($names | Where-Object { $_ -notin $op.Skipped } | Where-Object { if ($op.Action -eq 'stop') { -not $script:online.ContainsKey($_) -or $script:online[$_] } else { -not ($script:online[$_] -and $script:ready[$_]) } })
         $state.Text="$($op.Action) | ${elapsed}s"
 
         $detail.Text=if ($waiting.Count) { 'Waiting: '+($waiting -join ', ') } else { 'Checking command completion...' }
@@ -165,6 +176,7 @@ $timer.Add_Tick({
             $op.Process.WaitForExit()
             $op.Code=$op.Process.ExitCode
             $output=(Normalize-Output $op.OutTask.Result)+"`r`n"+(Normalize-Output $op.ErrTask.Result)
+            $op.Skipped = @($output -split '\r?\n' | Where-Object { $_ -like 'AZ_STACK_SKIP=*' } | ForEach-Object { $_.Substring(14) })
             Write-Log "$($op.Action) exit=$($op.Code)`r`n$output"
             $op.Process.Dispose()
             $op.Exited=$true
@@ -175,7 +187,17 @@ $timer.Add_Tick({
                 return
             }
         }
-        if ($op.Url -and -not $op.BrowserOpened) {
+        if ($op.Exited -and $op.Code -eq 3) {
+            Finish-Operation 'Local AI setup needed'
+            Show-Output 'Local AI setup' $output.Trim()
+            return
+        }
+        if ($op.Exited -and $op.Code -ne 0) {
+            Finish-Operation "Failed: $($op.Action), exit $($op.Code)"
+            Show-Output 'Local AI service' $output.Trim()
+            return
+        }
+        if ($op.Exited -and $op.Url -and -not $op.BrowserOpened) {
             $port=([uri]$op.Url).Port
             $name=@($script:ports.Keys | Where-Object { $script:ports[$_] -eq $port })[0]
             if ($name -and $script:online[$name] -and $script:ready[$name]) {
@@ -185,10 +207,6 @@ $timer.Add_Tick({
                 Finish-Operation "Opened: $($op.Url)"
                 return
             }
-        }
-        if ($op.Exited -and $op.Code -ne 0 -and -not $op.Url) {
-            Finish-Operation "Failed: $($op.Action), exit $($op.Code) - see Logs"
-            return
         }
         if ($op.Exited -and $waiting.Count -eq 0 -and (-not $op.Url -or $op.BrowserOpened)) {
             Finish-Operation "Completed: $($op.Action) in ${elapsed}s"
@@ -279,7 +297,7 @@ Add-Button "Aider - Developer" 434 322 196 "#374151" {
 
 Add-Button "VS Code - Continue" 20 362 196 "#374151" {
     $project = Convert-ToWslPath $agentDir.Text.Trim()
-    if (-not $project) { $project = '~/local-ai/workspace' }
+    if (-not $project) { $project = '~' }
     $backend = 'cd ' + (Quote-Bash $project) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .'
     if ($project -like '~/*') { $backend = 'cd "$HOME"/' + (Quote-Bash $project.Substring(2)) + ' && ' + $script:azAgents + ' skills apply-continue && exec code .' }
     Start-InWsl 'Continue' $backend
@@ -304,7 +322,7 @@ Add-Button "LiteLLM - API" 227 402 196 "#374151" {
 Add-Button "MCP - Tools" 434 402 196 "#374151" { Start-App "only-mcp" "http://localhost:8010/docs" "http://localhost:8010/docs" }
 # ===== AI AGENTS: Claude / Codex / Qwen с переключением при лимитах (az-agents в WSL) =====
 $script:agentSettingsPath = Join-Path $PSScriptRoot 'agents.json'
-$script:agentSettings = [pscustomobject]@{ Dir = '~/local-ai/workspace' }
+$script:agentSettings = [pscustomobject]@{ Dir = '~' }
 if (Test-Path -LiteralPath $script:agentSettingsPath) {
     try {
         $saved = Get-Content -LiteralPath $script:agentSettingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -312,7 +330,7 @@ if (Test-Path -LiteralPath $script:agentSettingsPath) {
     } catch { Write-Log "agents.json: $($_.Exception.Message)" }
 }
 $script:terminal = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\wt.exe'
-$script:azAgents = '$HOME/.local/bin/az-agents'
+$script:azAgents = '"$HOME/.local/bin/az-agents"'
 function Quote-Arg([string]$v) {
     if ($v -and $v -notmatch '[\s"]') { return $v }
     '"' + [regex]::Replace($v, '(\\*)("|$)', { param($m) $b=$m.Groups[1].Value; if ($m.Groups[2].Value -eq '"') { $b+$b+'\"' } else { $b+$b } }) + '"'
@@ -326,7 +344,7 @@ function Convert-ToWslPath([string]$path) {
 }
 # Вкладка Windows Terminal (или консоль WSL) с командой
 function Start-InWsl([string]$title, [string]$command) {
-    $wsl = @('--cd','~','--','bash','-lc',$command)
+    $wsl = $script:wslDistroArgs + @('--cd','~','--','bash','-lc',$command)
     if (Test-Path -LiteralPath $script:terminal) {
         $a = (Join-Args (@('-w','new','new-tab','--title',$title,'wsl.exe') + $wsl)).Replace(';','\;')
         Start-Process -FilePath $script:terminal -ArgumentList $a
@@ -397,7 +415,7 @@ Add-Button "Local AI: ..." 227 622 196 "#374151" {
         if ($answer -ne 'Yes') { return }
     }
     $localAiButton.Text = "Local AI: switching..."
-    Start-Process wsl.exe -WindowStyle Hidden -ArgumentList ('--exec /bin/bash -lc "' + $script:azAgents + ' local ' + $target + ' --keep-services' + '"')
+    Start-Process wsl.exe -WindowStyle Hidden -ArgumentList (Join-Args ($script:wslDistroArgs + @('--exec', '/bin/bash', '-lc', ($script:azAgents + ' local ' + $target + ' --keep-services'))))
     $script:nextLimits = [datetime]::Now.AddSeconds(4)
 }
 $localAiButton = $form.Controls[$form.Controls.Count - 1]
@@ -573,7 +591,7 @@ function Start-LimitsRefresh {
     $psi.FileName = 'wsl.exe'
     $backend = '"$HOME/az-runner/az-agent-runner.sh" --status | sed -n "1p"; ' +
         $script:azAgents + ' limits; ' + $script:azAgents + ' local status | head -1'
-    $psi.Arguments = Join-Args @('--exec', '/bin/bash', '-lc', $backend)
+    $psi.Arguments = Join-Args ($script:wslDistroArgs + @('--exec', '/bin/bash', '-lc', $backend))
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
     $script:limitsProc = [System.Diagnostics.Process]::Start($psi)
@@ -916,7 +934,7 @@ $statusTimer.Add_Tick({
         $script:lamps[$name].Text = if ($running) { "● $name - Open" } else { "● $name - Idle" }
     }
 })
-$statusTimer.Start()
+if (-not $SmokeTest) { $statusTimer.Start() }
 
 $timer.Start()
 $tray = New-Object Windows.Forms.NotifyIcon
@@ -947,7 +965,7 @@ if ($SmokeTest) {
         $hidden = -not $form.Visible
         Restore-Center
         $pathsPassed = (Convert-ToWslPath 'C:\Work Files\Project') -eq '/mnt/c/Work Files/Project' -and
-            (Convert-ToWslPath '\\wsl.localhost\Ubuntu\home\example') -eq '/home/example' -and
+            (Convert-ToWslPath '\\wsl.localhost\ExampleDistribution\home\example') -eq '/home/example' -and
             (Convert-ToWslPath '/home/example') -eq '/home/example'
         Update-AgentLamps ('{"status":"running","agent":"codex","task":"fixture"}' + "`nclaude: quota; retry 12:00`ncodex: unknown`nqwen: выключен`nLOCAL_AI=off")
         $activePassed = $script:lamps['Codex GPT'].Text -match 'Running' -and

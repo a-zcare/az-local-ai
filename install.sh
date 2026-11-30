@@ -1,5 +1,9 @@
 #!/usr/bin/env bash
 set -eo pipefail
+case "${1:-}" in
+    lite|standard|automation|full|check) ;; # Legacy optional stack profiles
+    *) exec bash "$(dirname "${BASH_SOURCE[0]}")/agents/install.sh" "$@" ;;
+esac
 source "$(dirname "${BASH_SOURCE[0]}")/installer/environment.sh"
 set -u
 

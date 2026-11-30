@@ -1,24 +1,60 @@
-# Local AI Center
+# AZ AI Center 3.0
 
-Local AI Center installs a selectable stack of local AI tools on Windows 11 x64 with WSL2. Version **v0.1.0-alpha build 3** uses its own Ubuntu 24.04 distribution, runtime data directory and fixed-per-installation ports.
+A Windows desktop launcher for Claude Code, Codex and optional local Qwen via Ollama. Use it to open coding agents in a project, switch agents when a quota is reached, manage a persistent task queue and launch local AI services.
 
-[Русский](README.ru.md) · [Installation](INSTALL.md) · [FAQ](FAQ.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Security](SECURITY.md)
+[Русский](README.ru.md) · [Download v3.0.0](https://github.com/a-zcare/az-local-ai/releases/tag/v3.0.0) · [Changelog](CHANGELOG.md) · [Licenses](THIRD_PARTY_LICENSES.md)
 
-Download the installer ZIP and SHA256 file, verify the checksum, extract the archive and double-click **Install-LocalAI.cmd**. Choose a profile and adjust its components before installing.
+![AZ AI Center 3.0 showing service controls, agent buttons and queue status in a test session](docs/az-ai-center-3.png)
 
-| Profile | Main components |
-| --- | --- |
-| Lite | Ollama and Open WebUI |
-| Standard | Lite, SearXNG and Qdrant |
-| Developer | Standard, both Codex modes, Aider, Continue, Playwright, LiteLLM and MCP |
-| Creative | Standard, ComfyUI, Whisper, Silero and Kokoro |
-| Full | Developer and Creative, plus n8n, PaddleOCR and Docling |
-| Custom | Select components individually |
+## Install
 
-[AZ Agent Kit](https://github.com/a-zcare/az-agent-kit) can be added to any profile via **AI Teacher**. Select a local Git checkout in setup. Access to the checkout is required when cloning a private source. Codex GPT uses official OpenAI sign-in. Codex Qwen uses the local Ollama Responses API in a separate Codex home.
+Use Windows 11 with WSL2, Windows PowerShell interop, Git, Python 3.10+ and tmux. To set up WSL, run `wsl --install` in Windows PowerShell. Inside Ubuntu or Debian, install prerequisites with `sudo apt update && sudo apt install -y git python3 tmux`. [WSL setup](https://learn.microsoft.com/windows/wsl/install)
 
-Ollama supports Auto, GPU and CPU modes. Auto verifies NVIDIA CUDA inference in WSL2 and falls back to CPU if it fails. AMD and Intel graphics are displayed and use CPU inference in this release. ComfyUI can use an available WSL CUDA device. Video generation is experimental and requires the Wan model pack. See the [installation guide](INSTALL.md) and [release readiness report](RELEASE_READINESS.md) for the verified scope.
+Run this one command **inside your chosen WSL2 distribution**:
 
-## Build from source
+```bash
+git clone --branch v3.0.0 --depth 1 https://github.com/a-zcare/az-local-ai.git "$HOME/az-ai-center-src" && bash "$HOME/az-ai-center-src/install.sh"
+```
 
-Run `python3 release/package.py` in a Git checkout. The build reads only committed files from HEAD and records their hashes in the installer manifest. Use `--revision <commit>` to reproduce a particular archive.
+You can also download the installer source ZIP and its SHA256 file from the release. Run `sha256sum -c AZ-AI-Center-v3.0.0-source.zip.sha256` alongside the ZIP, extract it and run `bash install.sh` from the extracted directory in WSL. Use `bash install.sh --check` to check requirements before installation.
+
+The installer builds the Windows EXE and creates shortcuts on the Desktop and in Start. Open **AZ AI Center** from a shortcut or double-click `%LOCALAPPDATA%\AZ AI Center\AZ AI Center.exe` in Explorer outside the agent sandbox. It uses the WSL distribution where you ran setup. For immediate CLI use in the current shell, run `export PATH="$HOME/.local/bin:$PATH"`.
+
+## First run and agents
+
+1. Install one or both cloud CLIs inside WSL and sign in. For Claude Code, run `curl -fsSL https://claude.ai/install.sh | bash` and `claude auth login`. For Codex with Node.js/npm, run `npm install -g @openai/codex` and `codex login`. [Claude Code setup](https://code.claude.com/docs/en/setup) · [Codex CLI](https://developers.openai.com/codex/cli)
+2. Open **Auth and limits** or run `az-agents auth`. Choose a project with **Folder…** and select a provider or **AUTO**.
+3. Keep **Full rights** off for normal use. Enable **Allow Qwen for this task** only for tasks you want to route to the local model.
+
+AUTO uses the order set under **Agent settings**, initially Claude, Codex, then Qwen when enabled and available. It records quota, authentication and network holds in the runner state and hands off through the project's `.az/HANDOFF.md`. `az-agents limits` shows the locally known state and retry time. It may show an unknown state before the first attempt and provider sites can show additional quota details.
+
+## Queue and Agent Kit
+
+**Queue and logs** opens the tmux runner, shows status and logs, and lets you pause, resume or retry. The installer creates `~/az-runner` with pending, done, failed, logs and state directories. Follow the task format in the runner guide. Start with **Start / attach** and use **Pause after active attempt** when you want the current attempt to finish. [Queue and CLI reference](agents/README.md)
+
+**AI Skills / Agent Kit** can add Git sources and local folders, choose skills per project and manage your own skills. Git sources are pinned and checked for a license. Review source instructions before applying them to a project. [Agent Kit](https://github.com/a-zcare/az-agent-kit) · [Source management](agents/README.md#ai-skills--agent-kit)
+
+## Local AI stack (optional)
+
+Cloud agents can run without local AI. For Qwen, install and start Ollama in the same WSL distribution, run `ollama pull qwen3.5:9b`, then enable **Local AI** and use **Codex Qwen** or opt into local AUTO. This path also requires the Codex CLI. [Ollama on Linux](https://docs.ollama.com/linux)
+
+- For Open WebUI, n8n, SearXNG and Qdrant, install Linux Docker Engine with Compose v2 in WSL and verify `docker info` as your regular user. Run `az-agents stack init`, then use the service buttons. The Compose network for Open WebUI uses the Linux host to reach Ollama and binds the UI to loopback. [Docker Engine setup](https://docs.docker.com/engine/install/ubuntu/)
+- For LiteLLM and MCP on Ubuntu/Debian, install `python3-venv`. With the default stack directory, run `cd ~/local-ai && python3 -m venv tools-env`. For LiteLLM run `tools-env/bin/pip install 'litellm[proxy]'`. For MCP run `tools-env/bin/pip install mcpo mcp-server-time`. The example MCP tool reports time. Use the corresponding service button to start it. [LiteLLM](https://github.com/BerriAI/litellm) · [MCPO](https://github.com/open-webui/mcpo)
+- For ComfyUI, follow upstream's manual Linux installation under `~/local-ai/ComfyUI` and put its Python environment at `ComfyUI/.venv`. Download a supported model separately. Open **ComfyUI - Images**. [ComfyUI manual installation](https://docs.comfy.org/installation/manual_install)
+
+The default stack directory is `~/local-ai`. To change it for both CLI and GUI, set `AZ_STACK_DIR="$HOME/my-local-stack"` in `~/.config/az-agents/config` (or under your `XDG_CONFIG_HOME`) before running init. Use that directory for the manual component steps too. Initialization writes local keys to private files and exits if the target contains files. An existing compatible Compose stack can be used as-is. Keep the services on loopback and back up the keys with your data.
+
+The legacy **Install-LocalAI.cmd** is for the 0.1.0-alpha stack with its own WSL distribution. Its profiles and update tooling are covered in the [legacy installation guide](INSTALL.md). Install the 3.0 launcher using the steps above.
+
+## Update or remove
+
+Close AZ AI Center from its tray menu. Run `bash install.sh` from the verified release you want to install. Existing agent settings, skills, queue, Windows settings and optional stack data are kept. To roll back, rerun the previous release installer. Windows program files are also backed up in the app directory on update.
+
+Run `az-agents uninstall` in WSL, or run `bash install.sh --uninstall` from the installation source. This removes the installed CLI, Windows program files and matching shortcuts. Configuration, the queue and its scripts, logs, the source checkout and stack data stay on disk.
+
+## FAQ
+
+- **A service button asks for setup.** Install that component in the selected WSL distribution and follow the command or link in the dialog. **System Status** and **Server Logs** show diagnostics.
+- **The window fails to start.** Close any running copy, rerun the installer from the intended WSL2 distribution and open the EXE using Windows Explorer.
+- **The agent says it needs sign-in or is on hold.** Run `az-agents auth` in WSL and use the provider's sign-in command if needed. A quota hold clears according to the runner's retry state.
+- **Which versions are supported?** The 3.0 desktop launcher runs on Windows 11 with WSL2. WSL1 and standalone Linux desktop launch are outside this release. Optional services use fixed localhost ports and require their upstream runtimes.

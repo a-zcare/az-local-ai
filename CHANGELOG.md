@@ -1,5 +1,12 @@
 # Changelog
 
+## 3.0.0
+
+- Added a Windows 11 / WSL2 installer for AZ AI Center, with per-distribution shortcuts, updates and uninstall.
+- Added portable controls for optional local AI services and private, locally generated stack keys.
+- Added status and sign-in checks for Claude Code and Codex, with AUTO routing, queue controls and Agent Kit sources in the launcher.
+- Added English and Russian setup guides and a checksummed installer source ZIP.
+
 ## v0.1.0-alpha · build 3
 
 - Set Ollama to one resident model and one parallel request slot with an 8,192-token context for local Codex.
