@@ -15,7 +15,7 @@ Local AI Center устанавливает инструменты локальн
 | Full | Developer и Creative, а также n8n, PaddleOCR и Docling |
 | Custom | Ручной выбор компонентов |
 
-[AZ Agent Kit](https://github.com/a-zcare/az-agent-kit) можно добавить в любой профиль через **AI Teacher**. Укажите в установщике локальный клон приватного репозитория, к которому у вас есть доступ. Codex GPT использует официальный вход OpenAI. Codex Qwen работает с локальным Ollama и использует отдельный каталог Codex.
+[AZ Agent Kit](https://github.com/a-zcare/az-agent-kit) можно добавить в любой профиль через **AI Teacher**. Укажите в установщике локальный Git-клон. Для клонирования приватного источника потребуется доступ. Codex GPT использует официальный вход OpenAI. Codex Qwen работает с локальным Ollama и использует отдельный каталог Codex.
 
 Для Ollama доступны Auto, GPU и CPU. Auto проверяет инференс NVIDIA CUDA в WSL2 и при необходимости переключается на CPU. При наличии только AMD или Intel сборка использует CPU. ComfyUI может использовать CUDA в WSL. Генерация видео экспериментальная и требует модели Wan. Сборка ZIP из чистого Git-коммита выполняется командой `python3 release/package.py`.
 

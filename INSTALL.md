@@ -6,7 +6,7 @@
 4. If Windows requests a restart, sign back in to the same account. Setup is registered to resume at sign-in. Opening the installer again also restores the pending selection. The isolated distro is named `LocalAI-Center-Alpha`.
 5. Open **Local AI Center Alpha** in your selected shortcut folder. Use **Start AI** for the chat stack or **Start All** for installed services. Create the first WebUI account locally before sharing access to the computer.
 
-Codex GPT opens an interactive terminal and prompts for official sign-in on its first launch. Codex Qwen pulls its model through Ollama if required. Choose a project in **Settings**. The **AI Teacher** button opens the installed AZ Agent Kit with either configured Codex mode. For the private [az-agent-kit repository](https://github.com/a-zcare/az-agent-kit), select an authorized local checkout during setup. The installer copies committed files. Check the selected commit for private files before choosing it. The installation uses the existing `AI-TEACHER` data directory.
+Codex GPT opens an interactive terminal and prompts for official sign-in on its first launch. Codex Qwen pulls its model through Ollama if required. Choose a project in **Settings**. The **AI Teacher** button opens the installed AZ Agent Kit with either configured Codex mode. Select a local checkout of [az-agent-kit](https://github.com/a-zcare/az-agent-kit) during setup. The installer copies committed files. Check the selected commit for private files before choosing it. The installation uses the existing `AI-TEACHER` data directory.
 
 ## Ollama compute
 
