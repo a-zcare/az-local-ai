@@ -268,10 +268,12 @@ def contents(payload):
         name = path.relative_to(payload.parent).as_posix()
         if any(char in name for char in "\r\n\\"):
             raise BackupError("path")
+        digest = hashlib.sha256()
         with path.open("rb") as stream:
-            digest = hashlib.file_digest(stream, "sha256").hexdigest()
-            size += stream.tell()
-        hashes.append(f"{digest}  {name}\n")
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+                size += len(chunk)
+        hashes.append(f"{digest.hexdigest()}  {name}\n")
     return "".join(hashes), size
 
 
