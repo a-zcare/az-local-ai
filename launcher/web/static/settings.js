@@ -14,9 +14,12 @@ function settingField(key, control) {
 
 function settingChoices(key, entries) {
   return el("fieldset", { class: "settings-choices" }, el("legend", { text: t(`settings.${key}`) }),
-    entries.map(([id, label]) => el("label", { class: "parity-check" },
-      el("input", { type: "checkbox", checked: state.ui[key][id],
-        onchange: (event) => saveUi({ [key]: { [id]: event.target.checked } }) }), label)));
+    entries.map(([id, label]) => {
+      const input = el("input", { id: `setting-${key}-${id}`, type: "checkbox", checked: state.ui[key][id],
+        onchange: (event) => saveUi({ [key]: { [id]: event.target.checked } }) });
+      const description = key === "sections" ? t(`layout.section.${id}`) : t(`layout.feature.${id}`);
+      return el("div", { class: "toggle-option" }, checkWithHelp(input, label, description));
+    }));
 }
 
 function interfaceSettings() {
@@ -33,10 +36,16 @@ function interfaceSettings() {
     el("div", { class: "form-row" }, el("label", { for: "set-theme", text: t("settings.theme") }),
       select("set-theme", ui.theme, ["dark", "light", "system"].map((key) => [key, t(`settings.theme.${key}`)]), "theme")),
     el("div", { class: "form-row" }, el("label", { for: "set-scale", text: t("settings.scale") }), scale,
-      el("output", { id: "set-scale-value", for: "set-scale", text: `${Math.round(ui.scale * 100)}%` })),
-    settingChoices("sections", SECTIONS.filter(({ id }) => !["home", "settings"].includes(id))
-      .map(({ id }) => [id, t(`nav.${id}`)])),
-    settingChoices("features", Object.keys(ui.features).map((id) => [id, t(`settings.feature.${id}`)])));
+      el("output", { id: "set-scale-value", for: "set-scale", text: `${Math.round(ui.scale * 100)}%` })));
+}
+
+function visibilitySettings() {
+  return el("section", { class: "card settings-visibility" },
+    el("h2", { text: t("layout.visibility") }),
+    el("div", { class: "parity-grid" },
+      settingChoices("sections", SECTIONS.filter(({ id }) => !["home", "settings"].includes(id))
+        .map(({ id }) => [id, t(`nav.${id}`)])),
+      settingChoices("features", Object.keys(state.ui.features).map((id) => [id, t(`settings.feature.${id}`)]))));
 }
 
 function defaultSettings() {
@@ -51,6 +60,7 @@ function defaultSettings() {
       if (permissions.value === "full" && state.ui.defaults.permissions !== "full" && !window.confirm(p("fullConfirm"))) return;
       const button = event.submitter;
       button.disabled = true;
+      button.setAttribute("aria-busy", "true");
       try {
         if (order.value.trim() !== state.parity.settings.AGENT_ORDER) {
           await api("/api/parity/agent", { method: "POST", body: { action: "setting", key: "AGENT_ORDER", value: order.value } });
@@ -61,6 +71,7 @@ function defaultSettings() {
         toast(t("actions.failed", { error: error.message }));
       } finally {
         button.disabled = false;
+        button.removeAttribute("aria-busy");
       }
     } }, settingField("folder", folder), settingField("permissions", permissions),
     settingField("order", order), el("button", { type: "submit", class: "btn", text: p("save") })));
@@ -94,7 +105,7 @@ function libraryCollection(collection) {
     form.replaceChildren(...Object.entries(libraryFields[collection]).map(([key, limit]) =>
       libraryInput(key, limit, item?.[key])),
     actions(el("button", { type: "submit", class: "btn", text: p("save") }),
-      item ? el("button", { type: "button", class: "btn", text: t("settings.remove"),
+      item ? el("button", { type: "button", class: "btn danger", text: t("settings.remove"),
         onclick: () => { if (window.confirm(t("settings.removeConfirm"))) edit(item.id, null); } }) : null));
   }
   async function edit(id, values) {
@@ -158,6 +169,6 @@ function settingsView() {
   const library = el("div", { id: "settings-library" });
   if (state.library) library.append(...Object.keys(libraryFields).map(libraryCollection));
   else library.textContent = t("settings.loading");
-  return [el("div", { class: "settings-grid" }, interfaceSettings(), defaultSettings(),
+  return [el("div", { class: "settings-grid" }, interfaceSettings(), defaultSettings(), visibilitySettings(),
     el("section", { class: "card settings-library-card" }, el("h2", { text: t("settings.library") }), library))];
 }

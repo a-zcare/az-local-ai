@@ -25,8 +25,8 @@ SERVER = ROOT / "launcher/web/server.py"
 BROWSER_HOST = "launcher.az-ai.localhost"
 SECTIONS = ["home", "chat", "images", "agents", "runner", "skills", "models", "services", "accounts", "settings"]
 LABELS = {
-    "en": ["Home", "Chat", "Images", "Agents", "Runner", "Skills", "Models", "Services", "Accounts", "Settings"],
-    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Runner", "Навыки", "Модели", "Сервисы", "Аккаунты", "Настройки"],
+    "en": ["Home", "Chat", "Images", "Agents", "Task queues", "Skills", "Models", "Services", "Accounts", "Settings"],
+    "ru": ["Главная", "Чат", "Картинки", "Агенты", "Очереди", "Навыки", "Модели", "Сервисы", "Аккаунты", "Настройки"],
 }
 
 LAYOUT_JS = """() => {
@@ -239,7 +239,7 @@ def main():
             page.set_viewport_size({"width": 1280, "height": 800})
             page.route("**/api/settings/skills", lambda route: route.fulfill(json={"skills": ["review"]}))
             page.locator(".nav-item[data-section='settings'] .nav-link").click()
-            page.get_by_label("Images", exact=True).uncheck()
+            page.get_by_role("checkbox", name="Images", exact=True).uncheck()
             page.locator(".nav-item[data-section='images']").wait_for(state="detached")
             page.get_by_label("Launcher section windows").uncheck()
             page.locator(".nav-pop").first.wait_for(state="detached")
@@ -252,7 +252,7 @@ def main():
             check("section and feature choices persist after reload", page.locator(".nav-pop").count() == 0
                   and page.locator(".nav-item[data-section='images']").count() == 0
                   and not page.locator("#btn-pause").is_visible() and not page.locator("#btn-resume-all").is_visible())
-            page.get_by_label("Images", exact=True).check()
+            page.get_by_role("checkbox", name="Images", exact=True).check()
             page.locator(".nav-item[data-section='images']").wait_for()
             page.get_by_label("Launcher section windows").check()
             page.locator(".nav-pop").first.wait_for()
