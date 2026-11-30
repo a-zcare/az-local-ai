@@ -29,7 +29,8 @@ ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 LIMIT = re.compile(
     r"^(?:error:\s*)?(?:you(?:['’]ve| have) hit your\b.*\blimit\b"
     r"|(?:claude ai )?usage limit (?:has been )?reached\b|rate limit reached\b"
-    r"|(?:insufficient quota|quota exceeded|too many requests)\b)"
+    r"|(?:insufficient quota|quota exceeded|too many requests)\b"
+    r"|(?:error:\s*)?your workspace is out of credits\b)"
     r"|\b(?:http(?: error)?|status(?: code)?|unexpected status)\s*[:=]?\s*429\b"
     r"|^(?:api )?error:\s*429\b|[\"'](?:rate_limit_error|usage_limit_reached|insufficient_quota)[\"']", re.I
 )

@@ -136,6 +136,9 @@ class QueueTests(unittest.TestCase):
         self.assertIn("of existing repositories", prompt)
         self.assertNotIn("Do not push", prompt)
 
+    def test_out_of_credits_is_treated_as_quota(self):
+        self.assertTrue(runner.LIMIT.search("ERROR: Your workspace is out of credits. Add credits to continue."))
+
     def test_missing_counter_resumes_after_existing_logs(self):
         self.enqueue("AGENT=codex\n")
         self.env["CODEX_CMD"] = "bash -c 'echo ready > result'"
