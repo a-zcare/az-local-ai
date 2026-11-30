@@ -373,6 +373,11 @@ class ScenarioTests(Base):
         for path in sorted((AGENTS / "scenarios").glob("*.yaml")):
             data = miniyaml.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(miniyaml.loads(miniyaml.dumps(data)), data)
+            for stage in data["stages"]:
+                # Each criterion is a full sentence (an unquoted comma would split it).
+                for criterion in stage["acceptance"]:
+                    self.assertTrue(criterion[:1].isupper() and criterion.endswith("."),
+                                    f"{path.name}:{stage['id']}: {criterion!r}")
             try:
                 import yaml
             except ImportError:

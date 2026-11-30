@@ -13,7 +13,7 @@ stages:
     prompt: |
       Read the repository and the request. Write the requirements, affected files,
       risks and a step-by-step plan. Do not change code in this stage.
-    acceptance: [Requirements, affected files and plan are written to the stage result.]
+    acceptance: ["Requirements, affected files and plan are written to the stage result."]
   - id: coding
     title: Реализация
     role: coding
@@ -24,7 +24,7 @@ stages:
     prompt: |
       Implement the plan from the analysis stage result (.az/results). Keep changes small,
       add or update tests, commit on the current branch with a clear message.
-    acceptance: [The change is implemented and committed, with tests.]
+    acceptance: ["The change is implemented and committed, with tests."]
   - id: tests
     title: Проверка и тесты
     role: tests
@@ -44,4 +44,4 @@ stages:
     switch_on: [quota]
     prompt: |
       Summarise what was done, checks run, risks and remaining work.
-    acceptance: [Report lists changes, checks and remaining work.]
+    acceptance: ["Report lists changes, checks and remaining work."]
