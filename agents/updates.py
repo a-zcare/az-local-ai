@@ -185,7 +185,7 @@ def verify_runtime(runtime, version, scratch):
         for root in (runtime / "agents", runtime / "launcher/web"):
             for source in root.rglob("*.py"):
                 compile(source.read_bytes(), str(source), "exec")
-        subprocess.run(["bash", str(runtime / "agents/az-agents.sh"), "setup", "--help"],
+        subprocess.run(["bash", str(runtime / "agents/az-agents.sh"), "ui", "--help"],
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        check=True, timeout=10)
         with subprocess.Popen([sys.executable, str(runtime / "launcher/web/server.py"), "serve", "--port", "0"],

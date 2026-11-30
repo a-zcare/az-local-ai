@@ -289,7 +289,7 @@ def main():
             page.route("**/api/updates/*", update_fixture)
             page.locator(".nav-item[data-section='updates'] .nav-link").click()
             check_button = page.get_by_role("button", name="Check for updates")
-            page.wait_for_function("document.querySelector('#updates-installed').textContent.includes('v3.0.1')")
+            page.wait_for_function("document.querySelector('#updates-installed')?.textContent.includes('v3.0.1')")
             check("Updates opens with only a local version list", update_calls == [("list", "GET", None)])
             check_button.click()
             page.locator("#updates-notes").wait_for()
