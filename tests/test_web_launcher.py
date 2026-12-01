@@ -1089,3 +1089,34 @@ class DesktopLaunchGuardTests(unittest.TestCase):
             for _ in range(5):
                 self.desktop.launch([["code", "."]], "/tmp")
             self.assertEqual(popen.call_count + script.call_count, 1)
+
+
+class LauncherIconTests(unittest.TestCase):
+    def test_icon_has_all_windows_sizes(self):
+        """Explorer large icons need 256 px; a single 64 px frame shows up as a tiny square."""
+        data = (Path(__file__).resolve().parents[1] / "launcher/web/az-ai-center.ico").read_bytes()
+        count = int.from_bytes(data[4:6], "little")
+        sizes = {(data[6 + 16 * i] or 256) for i in range(count)}
+        self.assertTrue({16, 32, 48, 256} <= sizes, sizes)
+
+
+class SingleInstanceTests(unittest.TestCase):
+    def test_second_launch_asks_running_copy(self):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "launcher" / "web"))
+        import importlib
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"XDG_RUNTIME_DIR": tmp}):
+            import app
+            app = importlib.reload(app)
+            if app.WINDOWS:
+                self.skipTest("POSIX lock path")
+            self.assertTrue(app.acquire_single_instance())
+            # A second process would fail to lock; simulate its request and an answering first copy.
+            state = {"quitting": False}
+            calls = []
+            window = SimpleNamespace(show=lambda: calls.append("show"), restore=lambda: calls.append("restore"),
+                                     load_url=lambda url: calls.append(url), on_top=False)
+            app.watch_show_requests(window, "http://127.0.0.1:1/?token=t", state)
+            self.assertTrue(app.ask_running_instance("doctor"))
+            state["quitting"] = True
+            self.assertIn("show", calls)
+            self.assertTrue(any("view=doctor" in str(c) for c in calls))

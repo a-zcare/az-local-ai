@@ -64,8 +64,8 @@ if (-not $SkipShortcuts) {
 New-Item -ItemType File -Force -Path $marker | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'windows_bootstrap.py') -Destination (Join-Path $AppRoot 'app.py') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'requirements-windows.txt') -Destination $AppRoot -Force
-$icon = Join-Path $PSScriptRoot '..\windows\az-agents.ico'
-if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination $AppRoot -Force }
+$icon = Join-Path $PSScriptRoot 'az-ai-center.ico'
+if (Test-Path -LiteralPath $icon) { Copy-Item -LiteralPath $icon -Destination (Join-Path $AppRoot 'az-agents.ico') -Force }  # multi-size icon (16-256 px)
 $conf = [ordered]@{ distro = $Distro; user = $LinuxUser; runtime = $Runtime } | ConvertTo-Json
 [IO.File]::WriteAllText((Join-Path $AppRoot 'launcher.json'), $conf, (New-Object Text.UTF8Encoding $false))
 
