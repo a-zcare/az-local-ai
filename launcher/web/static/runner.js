@@ -14,7 +14,9 @@ function rwText(value = "", rows = 4) {
 }
 
 function rwField(key, input) {
-  return el("label", { class: "parity-field" }, el("span", { text: rw(key) }), input);
+  const label = rw(key);
+  input.setAttribute("aria-label", label);
+  return el("label", { class: "parity-field" }, el("span", { text: label }), input);
 }
 
 function rwButton(key, handler, className = "btn") {
