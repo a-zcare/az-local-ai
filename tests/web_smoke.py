@@ -250,11 +250,11 @@ def main():
             wsl.get_by_role("button", name="Show command").click()
             dialog = page.get_by_role("dialog", name="Windows and Ubuntu (WSL 2)")
             dialog.wait_for()
-            approve = dialog.get_by_role("button", name="Confirm and open terminal")
+            approve = dialog.get_by_role("button", name="Confirm and open terminal", include_hidden=True)
             check("Setup lists ready, missing and warning states",
                   page.locator("#setup-list [data-state]").all_text_contents() == ["✘ Missing", "⚠ Sign-in required", "✔ Ready"])
             check("Setup previews the WSL command and requires administrator acknowledgement",
-                  dialog.locator("pre").inner_text() == "wsl --install -d Ubuntu" and approve.is_disabled())
+                  dialog.locator("pre").inner_text() == "wsl --install -d Ubuntu" and approve.is_hidden() and approve.is_disabled())
             page.keyboard.press("Escape")
             check("Setup cancellation does not launch a terminal",
                   not dialog.is_visible() and not any(action == "run" for action, _ in setup_calls))
@@ -267,7 +267,7 @@ def main():
             page.locator("[data-step='codex']").get_by_role("button", name="Connect").click()
             check("Setup previews the Codex login command", page.get_by_role("dialog").locator("pre").inner_text() == "codex login")
             page.keyboard.press("Escape")
-            page.get_by_role("button", name="Check", exact=True).click()
+            wsl.get_by_role("button", name="Check", exact=True).click()
             wsl.wait_for()
             page.set_viewport_size({"width": 480, "height": 720})
             wsl.get_by_role("button", name="Show command").click()
@@ -709,10 +709,13 @@ def main():
             templates.get_by_role("button", name="Save", exact=True).click()
             templates.locator("option", has_text="Review a change").wait_for(state="attached")
             data = json.loads((config / "az-agents/roles.json").read_text())
+            saved_format = next(item for item in data["formats"] if item["name"] == "Checklist")
+            saved_role = next(item for item in data["roles"] if item["name"] == "Reviewer")
+            saved_template = next(item for item in data["templates"] if item["name"] == "Review a change")
             check("format, role skill, and template persisted and linked",
-                  data["roles"][0]["skills"] == ["review"] and
-                  data["roles"][0]["format"] == data["formats"][0]["id"] and
-                  data["templates"][0]["role"] == data["roles"][0]["id"])
+                  saved_role["skills"] == ["review"] and saved_role["format"] == saved_format["id"]
+                  and saved_template["role"] == saved_role["id"]
+                  and sum(item.get("builtin", False) for item in data["roles"]) == 10)
             page.screenshot(path=args.out / "settings-library-1280x800.png")
             with page.expect_popup() as popup_info:
                 page.locator(".nav-item[data-section='runner'] .nav-pop").click()

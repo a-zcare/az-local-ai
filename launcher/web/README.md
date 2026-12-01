@@ -476,3 +476,15 @@ az-agents profile edit < profile-edit.json      # {"id":...,"revision":...,"prof
 az-agents profile delete < profile-delete.json  # {"id":...,"revision":...}
 printf '%s\n' '{"enabled":false}' | az-agents profile enable
 ```
+
+Settings initializes the task library with ten roles, six response formats and
+five templates in English and Russian. Runner tasks and scenario stages can use
+the library alongside the executor registry. **Reset to defaults** restores
+the built-in entries and keeps personal entries.
+
+Setup checks both Agent Kit skill directories and lists the differing files.
+For recognized older versions, **Update (with backup)** reviews the pinned
+update before opening a terminal and preserves the replaced files in
+`~/.agents/skills.backup-*` and `~/.claude/skills.backup-*`. For rollback,
+restore the saved `SKILL.md` files from the timestamped directories. Back up
+any subsequent edits first. Unrecognized or linked skill files are preserved.
