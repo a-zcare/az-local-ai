@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added the bilingual built-in task library and reset in Settings. Runner tasks
+  and scenario stages can use saved roles and formats.
+- Setup distinguishes missing, outdated and changed Agent Kit skills, previews
+  the differences, and backs up recognized older skills before updating them.
+
 - Added native Linux installation via apt or dnf, a WebKitGTK desktop window,
   a Linux application shortcut and AppIndicator tray, and opt-in systemd user
   startup. Browser-only installation and the loopback CLI work without a

@@ -14,13 +14,47 @@ import sys
 BASE = ("git", "python3", "tmux", "curl", "jq", "unzip", "script", "ss")
 GEMMA = "gemma3:1b"
 KIT_REF = "d93f8dc23458ded9be279e0b65b9b2e40d25e92c"
-# The published installer's skill inventory at KIT_REF, used for offline checks.
-KIT_SKILLS = """
-accessibility android api apple architecture audit browser-qa crossplatform data
-delivery discovery docs eval experiment flow growth market marketing memory metrics
-microsoft ml observability ops performance plan pricing product python release research
-review router stack systems testing ui web
-""".split()
+# SHA-256 of canonical SKILL.md at KIT_REF. The setup check stays offline.
+KIT_HASHES = {
+    "accessibility": "0d1b5a1206967c27c647d6b3f023d2cb1406831da3d283411e945222e4f33820",
+    "android": "5064f23c82ccf3e1b51b5165b4f65244340c34a271b07347e5f40d45d21c55d6",
+    "api": "f2322c9a7a8806cb9ed99a6c67118c3afebf68d32f053f9c756e242820a53df4",  # gitleaks:allow (published SKILL.md SHA-256)
+    "apple": "73d90169dd2216a037842b540ef1a6069ed56ad44a15023478c134f983828094",
+    "architecture": "4990f2e234b3ec920eef3d89d1c2152c399ea0337e152461463f9983ec50948e",
+    "audit": "614b71f10853d04f3733edc22393f489ea937806dbbcb0204ae354278c17ccb4",
+    "browser-qa": "c997c69bd2196dd7b0a9eb7c0d74b20addb94d2a659357e69137ae17249d99ea",
+    "crossplatform": "fa6c5f649de3f32886c1c4c21342546ef04b059acca418cf21a8b9c1f3045708",
+    "data": "1e76bea5e66e0c7bbc6b877a7c49f6b88c1201c2fc2bce794c36cf25f7dc4c59",
+    "delivery": "99f8b4667981ac8714caabac260dc54760d3c978d3cbf681506b0dd737a525b4",
+    "discovery": "d5e37c43881306363e561cbed484120389aefcc9fd483ff0f571103813a6769b",
+    "docs": "b89eb3a77d81ccbc053ef9bdf3c6161f710cc898b0f4333440d5c761349cf3e3",
+    "eval": "95eb21c51275af0ddd1896cf3ce10e95433bb20b483c7f5ff390bb55f478ea43",
+    "experiment": "2a3b667d18e1d7149d1ac0ba9f27e689ddaaa522412ecb51b03d90f716f67237",
+    "flow": "cf3c34292ef43fcbf7984d1099401703582f6c48fc4b3db672e0153404cf1616",
+    "growth": "5b468a5382b0fdec636093f477d7e29858e5597efd9bf3b04a1cdb90428b01fe",
+    "market": "20c9fe90d33ffa9c75d05a7c6fc6cda7752558d40674f498780add1e3046678c",
+    "marketing": "b05d4bfc4a2243342dc646cf81dff5a94d227214560f8411dc48550e4af0be0e",
+    "memory": "df99fae20f8d377372397f47e857f0ca646dbc32d67125e4f7f088c91d987919",
+    "metrics": "c71b5a2667eb13b0fb7d92a84d8ac5a4845da3dbdd53e743a91a4f703574da4e",
+    "microsoft": "006863390ccefc3f6aa626ff598c73249c8cec88b465f3ff76f37d89338bbe3f",
+    "ml": "c9ca23186326fe5e16450339ffeb5b35d8fcac6ecca442be57f2af406a92fa1e",
+    "observability": "6d6db1a9fc7ffc63993f8351bb21522b7fccab84d2e7d7a5feb96fb62f8fdd49",
+    "ops": "ce5ffd0a7c442057dbc17d76644ccf7c8469cc95bd9b4047b74ad507bf037371",
+    "performance": "cbe56f3a3cb22583e440c9a5c877f75a6d81905c5a8c844ecc929b48118e01bb",
+    "plan": "89e7c1f69ac98fdb9fa0aebc4076fbe8fbd8ab27da324aa8cbb3d44ca86931c1",
+    "pricing": "0868d76e242aa7c6c28ed2a50526fc30e04a66cbcbcf0152ceb2713ca93580ef",
+    "product": "fadce3254fd21a9f846f8512ecf142bfcc4b05bcdfda2a7a5efee7d2b9b1241e",
+    "python": "049d2e5c47f8cc4235fbe53ec828fede8e0ccfda687b33c4ed7f6606728eb45b",
+    "release": "9bf4df45f6ea04df88b7b1e30b4e8c335cd9c098f9efda50671102ba58d836ff",
+    "research": "397515c97a79dd66d88b36139c36ef6b1673c85116bd6a93e10ef145a5f68496",
+    "review": "ad038dc8e7e51c04192ccfa2b1b74a606d13d01031cbfa53b7cb74e05120133a",
+    "router": "3089a8c8b6c43d3c30f1f859d0407944ab9af4928d875e2f3f9e7158623da673",
+    "stack": "42e59af6f07ef9e7c7d00024682cc89e2fc95c296a5be0c726c2d5012712a620",
+    "systems": "021adc71c5713727cc3237c9bfeef15edf6f64bf66fddfbbe8bc3225a67f62db",
+    "testing": "83f3509a09eace2694ce19d34f685d009d5d0653c377feeef9b09f52fde033b7",
+    "ui": "e1ca92a70b3ed5468ea31322e8eeaafcc5d89c77fc11f3dc5db2d0b666c4f458",
+    "web": "35436654657b2af9c74241990e1992885f600d4d8797515e008bf893d3a7670a",
+}
 NVM_TAG = "v0.40.4"
 # GitHub verified the annotated release tag. Pin the reviewed commit.
 NVM_REF = "62387b8f92aa012d48202747fd75c40850e5e261"
@@ -134,17 +168,40 @@ def git_state(logged_in):
 
 
 def kit_state():
+    import kit_setup
     import skill_kit
 
-    installed = all((Path.home() / target / f"az-{name}/SKILL.md").is_file()
-                    for target in (".agents/skills", ".claude/skills") for name in KIT_SKILLS)
+    home = Path.home().resolve()
+    changed = []
+    missing = 0
     try:
+        for folder in kit_setup.TARGETS:
+            for name, expected in KIT_HASHES.items():
+                relative = Path(folder) / f"az-{name}/SKILL.md"
+                path = home / relative
+                if path.resolve() != path or (path.exists() and not path.is_file()):
+                    changed.append({"file": str(relative), "status": "kit-different", "diff": "", "digest": "blocked"})
+                    continue
+                if not path.is_file():
+                    missing += 1
+                    continue
+                installed = path.read_bytes()
+                actual = hashlib.sha256(kit_setup.canonical(installed)).hexdigest()
+                if actual != expected:
+                    status, summary = kit_setup.difference(skill_kit.KITS / skill_kit.DEFAULT_KIT[0], KIT_REF, name, installed)
+                    changed.append({"file": str(relative), "status": status, "diff": summary, "digest": actual})
         sources = skill_kit.config()["sources"]
         registered = any(source.get("name") == skill_kit.DEFAULT_KIT[0] and source.get("url")
                          and source.get("license") and source.get("revisions") for source in sources)
-    except (OSError, ValueError, TypeError, KeyError, AttributeError):
-        return "unknown"
-    return "ready" if installed and registered else "missing"
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, subprocess.SubprocessError):
+        return "unknown", {}
+    details = {"files": changed, "missing": missing}
+    if changed:
+        return ("kit-different" if any(item["status"] == "kit-different" for item in changed)
+                else "kit-outdated"), details
+    if missing:
+        return ("missing" if missing == len(KIT_HASHES) * len(kit_setup.TARGETS) else "kit-partial"), details
+    return ("ready" if registered else "kit-unregistered"), details
 
 
 def ollama_state():
@@ -196,7 +253,7 @@ def check():
         **{name: (value, {}) for name, value in auth.items()},
         "git": (git_state(auth["github"] == "signed-in"), {}),
         "ollama": ollama, "model": model,
-        "kit": (kit.result(), {}),
+        "kit": kit.result(),
         "docker": (docker, {}),
         "vscode": (editor, {}),
         "continue": ("needs-vscode" if editor == "missing" else "unknown" if extension_status != 0
@@ -211,6 +268,12 @@ def check():
                  "missing" if status == "missing" else "warning")
         action = ("install" if status == "missing" else "connect" if status in {"signed-out", "needs-chatgpt", "configure", "offline"}
                   else "install" if status == "wsl1" else None)
+        if step == "kit":
+            if status in {"kit-partial", "kit-unregistered"}:
+                action = "install"
+            elif status in {"kit-outdated", "kit-different"} and not any(
+                    item["digest"] == "blocked" for item in details["files"]):
+                action = "update"
         if step == "codex" and action == "install" and rows["node"][0] != "ready":
             status, state, action = "needs-node", "warning", None
         if step == "wsl" and rows["wsl"][0] == "wsl1" and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", details["distro"]):
@@ -264,17 +327,20 @@ def installer(url, shell="bash"):
 {shell} "$work/install.sh"'''
 
 
-def kit_install():
+def kit_install(update=False):
     import skill_kit
 
     url = skill_kit.DEFAULT_KIT[1]
     cli = Path(__file__).resolve().with_name("az-agents.sh")
+    checkout_depth = "" if update else "--depth=1 "
+    install = (f'python3 {shlex.quote(str(cli.with_name("kit_setup.py")))} "$work/kit"' if update
+               else 'python3 "$work/kit/scripts/install.py" --user --target all')
     return SCRIPT + GIT_DOWNLOAD + f'''{GIT_SOURCE} init "$work/kit"
-{GIT_SOURCE} -C "$work/kit" fetch --depth=1 {url} {KIT_REF}
+{GIT_SOURCE} -C "$work/kit" fetch {checkout_depth}{url} {KIT_REF}
 test "$({GIT_SOURCE} -C "$work/kit" rev-parse FETCH_HEAD)" = {KIT_REF}
 {GIT_SOURCE} -C "$work/kit" checkout --detach {KIT_REF}
 test -s "$work/kit/LICENSE"
-python3 "$work/kit/scripts/install.py" --user --target all
+{install}
 env AZ_CENTER_ROOT={shlex.quote(str(cli.parent.parent))} bash {shlex.quote(str(cli))} skills migrate --ref {KIT_REF}'''
 
 
@@ -366,7 +432,7 @@ def plan(action, row):
         command = git_connect() if step == "git" else CONNECT[step]
         shell = "bash"
     else:
-        command = install_script(step, details)
+        command = kit_install(update=True) if action == "update" and step == "kit" else install_script(step, details)
         shell = "bash"
     result = {"action": action, "step": step, "command": command, "shell": shell,
               "admin": step == "wsl", "source": row["source"]}
@@ -379,6 +445,8 @@ def plan(action, row):
         if details["free"] is None or details["free"] < size:
             raise SetupError("There is not enough confirmed free space in the Ollama store.")
         result.update(size=size, path=details["path"], model=GEMMA)
+    if step == "kit":
+        result["files"] = details.get("files", [])
     result["approval"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
     return result
 
@@ -398,7 +466,7 @@ def execute(preview):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "install", "connect"))
+    parser.add_argument("action", choices=("check", "install", "connect", "update"))
     parser.add_argument("step", choices=tuple(SOURCES), nargs="?")
     parser.add_argument("--confirm", metavar="APPROVAL")
     parser.add_argument("--admin-restart", action="store_true")

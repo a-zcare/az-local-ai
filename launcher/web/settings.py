@@ -2,6 +2,7 @@
 import json
 import re
 
+from library_defaults import defaults
 from profiles import REQUIRED, SECTIONS, active_profile
 FEATURES = ("popouts", "runnerPause", "sessionControls")
 UI_DEFAULTS = {
@@ -82,17 +83,36 @@ def effective_ui(path):
 
 
 def load_library(path):
-    stored = read_json(path)
+    try:
+        stored = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        stored = {}
+    if not isinstance(stored, dict):
+        raise ValueError("Invalid roles.json.")
     library = {key: stored.get(key, []) for key in LIBRARY_FIELDS}
     revision = stored.get("revision", 0)
     if (type(revision) is not int or any(not isinstance(items, list)
-            or any(not isinstance(item, dict) or not {"id", *LIBRARY_FIELDS[key]} <= item.keys()
+            or any(not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                   or not ID.fullmatch(item["id"]) or not {"id", *LIBRARY_FIELDS[key]} <= item.keys()
                    for item in items) for key, items in library.items())):
         raise ValueError("Invalid roles.json.")
     return library | {"revision": revision}
 
 
+def with_defaults(current, reset=False):
+    for key, standards in defaults().items():
+        entries = {item["id"]: item for item in current[key]}
+        for item in standards:
+            previous = entries.get(item["id"])
+            if previous is None or (reset and previous.get("builtin") is True):
+                entries[item["id"]] = item
+        current = current | {key: list(entries.values())}
+    return current
+
+
 def edit_library(current, patch):
+    if patch.get("reset") is True and patch.keys() == {"revision", "reset"}:
+        return with_defaults(current, reset=True) | {"revision": current["revision"] + 1}
     collection = patch.get("collection")
     if not isinstance(collection, str) or collection not in LIBRARY_FIELDS:
         raise ValueError("Unknown settings collection.")
@@ -101,14 +121,20 @@ def edit_library(current, patch):
     item_id = patch["id"]
     values = patch.get("values")
     entries = {entry["id"]: entry for entry in current[collection]}
+    existing = entries.get(item_id, {})
     if values is None:
+        if existing.get("builtin") is True:
+            raise ValueError("Restore built-in items with the reset button.")
         entries.pop(item_id, None)
     else:
         fields = LIBRARY_FIELDS[collection]
-        optional = {"runner"} if collection == "templates" else set()
+        optional = {"runner", "agent"} if collection == "templates" else set()
         if not isinstance(values, dict) or not set(fields) <= set(values) <= set(fields) | optional:
             raise ValueError("Invalid item fields.")
-        runner = values.get("runner", entries.get(item_id, {}).get("runner"))
+        if "agent" in values and (not isinstance(values["agent"], str)
+                                  or (values["agent"] and not ID.fullmatch(values["agent"]))):
+            raise ValueError("Invalid agent.")
+        runner = values.get("runner", existing.get("runner"))
         if collection == "templates" and runner is not None:
             validate_template_runner(runner)
             values = values | {"runner": runner}
@@ -122,7 +148,14 @@ def edit_library(current, patch):
                 raise ValueError(f"Invalid {key}.")
         if len(entries) >= 100 and item_id not in entries:
             raise ValueError("This collection is full.")
-        entries[item_id] = {"id": item_id, **values}
+        updated = existing | {"id": item_id, **values}
+        if patch.get("lang") == "ru" and existing.get("builtin") is True:
+            localized = {"name", "description", "prompt", "rules", "instructions"} & values.keys()
+            updated.update({key: existing[key] for key in localized})
+            updated["ru"] = existing.get("ru", {}) | {key: values[key] for key in localized}
+        if "runner" in values and values["runner"] != existing.get("runner") and updated.get("ru"):
+            updated["ru"] = {key: value for key, value in updated["ru"].items() if key != "runner"}
+        entries[item_id] = updated
     edited = current | {collection: list(entries.values()), "revision": current["revision"] + 1}
     formats = {"", *(item["id"] for item in edited["formats"])}
     roles = {"", *(item["id"] for item in edited["roles"])}

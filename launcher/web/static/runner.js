@@ -403,14 +403,10 @@ function runnerView() {
   }
 
   function taskPane() {
-    const defaults = [
-      ["bugfix", "templateBug"], ["feature", "templateFeature"], ["review", "templateReview"],
-      ["dependencies", "templateDependencies"], ["documentation", "templateDocs"],
-    ];
     const templates = rwSelect([]);
     function refreshTemplates(value) {
-      rwOptions(templates, [["", rw("chooseTemplate")], ...defaults.map(([id, key]) => [id, rw(key)]),
-        ...library.templates.map((item) => [`custom:${item.id}`, item.name])], value);
+      rwOptions(templates, [["", rw("chooseTemplate")],
+        ...library.templates.map((item) => [item.id, libraryLabel(item)])], value);
     }
     refreshTemplates("");
     const [folder, project] = projectField();
@@ -433,7 +429,7 @@ function runnerView() {
     });
     function paintOrder() {
       rwOptions(agent, [["", rw("selectExecutor")], ...catalog.executors
-        .filter((entry) => entry.active && !order.includes(entry.id)).map((entry) => [entry.id, entry.id])]);
+        .filter((entry) => entry.active && entry.roles.includes(role.value) && !order.includes(entry.id)).map((entry) => [entry.id, entry.id])]);
       agentList.replaceChildren(...order.map((id, index) => el("li", {}, el("strong", { text: id }),
         rwActions(...[["up", -1], ["down", 1], ["remove", 0]].map(([key, delta]) => {
           const button = rwButton(key, () => {
@@ -447,6 +443,13 @@ function runnerView() {
           return button;
         })))));
     }
+    function resetExecutorChoices() {
+      const compatible = order.filter((id) => catalog.executors.some((entry) =>
+        entry.id === id && entry.active && entry.roles.includes(role.value)));
+      order.splice(0, order.length, ...compatible);
+      paintOrder();
+    }
+    role.addEventListener("change", resetExecutorChoices);
     paintOrder();
 
     const skills = new Map();
@@ -456,7 +459,16 @@ function runnerView() {
       skills.set(name, check.input);
       return check.label;
     });
-    for (const item of library.roles) roles.set(item.id, rwCheck(item.name, item.description));
+    for (const item of library.roles) {
+      const check = rwCheck(libraryLabel(item), libraryValue(item, "description"));
+      check.input.addEventListener("change", () => {
+        if (check.input.checked && catalog.roles.includes(item.executor_role)) {
+          role.value = item.executor_role;
+          resetExecutorChoices();
+        }
+      });
+      roles.set(item.id, check);
+    }
     const groups = [["brief", "detailed"], ["en", "ru", "lv"], ["report", "code", "plan"], ["table"], ["checks"]];
     const formats = new Map();
     const checks = groups.flatMap((keys) => keys.map((key) => {
@@ -467,7 +479,7 @@ function runnerView() {
       });
       return check.label;
     }));
-    const customFormat = rwSelect([["", rw("chooseFormat")], ...library.formats.map((item) => [item.id, item.name])]);
+    const customFormat = rwSelect([["", rw("chooseFormat")], ...library.formats.map((item) => [item.id, libraryLabel(item)])]);
     const templateName = rwInput("");
     const result = el("div", { class: "runner-form" });
     let draft;
@@ -482,12 +494,12 @@ function runnerView() {
         folder: folder.value, title: title.value, prompt: prompt.value, goal: goal.value, verify: verify.value,
         requires: requires.value.split(/\s+/).filter(Boolean), permissions: permissions.value, executor_role: role.value,
         agents: [...order], skills: [...new Set([...Array.from(skills).filter(([, input]) => input.checked).map(([name]) => name),
-          ...chosen.flatMap((item) => item.skills)])],
+          ...chosen.flatMap((item) => item.skills.filter((name) => !item.builtin || Object.hasOwn(catalog.skills, name)))])],
         formats: Array.from(formats).filter(([, input]) => input.checked).map(([key]) => key),
-        role_rules: chosen.map((item) => [item.name, item.description, item.rules].filter(Boolean).join("\n")).join("\n\n"),
-        format_rules: [...new Set([chosenFormat, ...chosen.map((item) =>
-          library.formats.find((entry) => entry.id === item.format))]
-          .filter(Boolean).map((item) => item.instructions))].join("\n\n"),
+        role_rules: chosen.map((item) => [libraryValue(item, "name"), libraryValue(item, "description"), libraryValue(item, "rules")].filter(Boolean).join("\n")).join("\n\n"),
+        format_rules: [...new Set((chosenFormat ? [chosenFormat] : chosen.map((item) =>
+          library.formats.find((entry) => entry.id === item.format)))
+          .filter(Boolean).map((item) => libraryValue(item, "instructions")))].join("\n\n"),
       };
     }
     const preview = rwButton("previewTask", (event) => act(event.currentTarget, async () => {
@@ -504,43 +516,41 @@ function runnerView() {
         }), "btn ok"));
     }), "btn ok");
     templates.addEventListener("change", () => {
-      const custom = library.templates.find((item) => `custom:${item.id}` === templates.value);
-      const builtIn = defaults.find(([id]) => id === templates.value);
+      const custom = library.templates.find((item) => item.id === templates.value);
       if (custom) {
         const recipe = custom.runner || {};
         title.value = recipe.title || "";
-        prompt.value = custom.prompt;
-        goal.value = recipe.goal || "";
+        prompt.value = libraryValue(custom, "prompt");
+        goal.value = libraryValue(custom, "runner")?.goal || recipe.goal || "";
         customFormat.value = custom.format;
-        role.value = catalog.roles.includes(recipe.executor_role) ? recipe.executor_role : "coding";
+        const executorRole = recipe.executor_role || library.roles.find((item) => item.id === custom.role)?.executor_role;
+        role.value = catalog.roles.includes(executorRole) ? executorRole : "coding";
         for (const [id, check] of roles) check.input.checked = (recipe.roles || [custom.role]).includes(id);
         for (const [id, input] of skills) input.checked = (recipe.skills || []).includes(id);
         for (const [id, input] of formats) input.checked = (recipe.formats || []).includes(id);
-        order.splice(0, order.length, ...(recipe.agents || []).filter((id) =>
-          catalog.executors.some((entry) => entry.id === id && entry.active)));
-        paintOrder();
-      } else if (builtIn) {
-        prompt.value = rw(`${builtIn[1]}Prompt`);
-        goal.value = rw(`${builtIn[1]}Goal`);
+        const candidates = Object.hasOwn(custom, "agent")
+          ? [custom.agent, ...(recipe.agents || []).slice(1)].filter(Boolean) : recipe.agents || [];
+        order.splice(0, order.length, ...new Set(candidates));
+        resetExecutorChoices();
       }
       invalidate();
     });
     const saveTemplate = rwButton("saveTemplate", (event) => act(event.currentTarget, async () => {
       const name = templateName.value.trim();
       if (!name || !prompt.value.trim()) throw new Error(rw("templateRequired"));
-      const matches = library.templates.filter((item) => item.name === name);
+      const matches = library.templates.filter((item) => !item.builtin && item.name === name);
       if (matches.length && !window.confirm(rw("replaceTemplate", { name }))) return;
       const id = matches[0]?.id || `runner-${Date.now().toString(36)}`;
       library = await api("/api/settings/roles", { method: "PUT", body: {
         revision: library.revision, collection: "templates", id,
-        values: { name, description: "", prompt: prompt.value, format: customFormat.value,
+        values: { name, description: "", prompt: prompt.value, format: customFormat.value, agent: order[0] || "",
           role: [...roles].find(([, check]) => check.input.checked)?.[0] || "",
           runner: { title: title.value, goal: goal.value, executor_role: role.value, agents: order,
             skills: [...skills].filter(([, input]) => input.checked).map(([id]) => id),
             roles: [...roles].filter(([, check]) => check.input.checked).map(([id]) => id),
             formats: [...formats].filter(([, input]) => input.checked).map(([id]) => id) } },
       } });
-      refreshTemplates(`custom:${id}`);
+      refreshTemplates(id);
     }));
     const form = el("div", { class: "runner-form", oninput: (event) => {
       if (!result.contains(event.target) && event.target !== templateName) invalidate();
@@ -550,8 +560,8 @@ function runnerView() {
     el("details", {}, el("summary", { text: rw("skills") }),
       el("div", { class: "runner-choices" }, skillItems.length ? skillItems
         : el("p", { class: "muted", text: rw("noSkills") }))),
-    roles.size ? el("fieldset", {}, el("legend", { text: rw("savedRoles") }),
-      el("div", { class: "runner-choices" }, [...roles.values()].map((check) => check.label))) : null,
+    el("fieldset", {}, el("legend", { text: rw("savedRoles") }),
+      el("div", { class: "runner-choices" }, [...roles.values()].map((check) => check.label))),
     el("fieldset", {}, el("legend", { text: rw("format") }), el("div", { class: "runner-choices" }, checks),
       rwField("savedFormat", customFormat)),
     el("fieldset", {}, el("legend", { text: rw("executorOrder") }),
@@ -606,6 +616,35 @@ function runnerView() {
         const ident = rwInput(stage.id);
         const titleInput = rwInput(stage.title || "");
         const role = rwSelect(catalog.roles.map((name) => [name, rw(`role_${name}`)]), stage.role);
+        const savedRole = rwSelect([["", t("settings.none")],
+          ...library.roles.map((item) => [item.id, libraryLabel(item)])], stage.saved_role || "");
+        const savedFormat = rwSelect([["", t("settings.none")],
+          ...library.formats.map((item) => [item.id, libraryLabel(item)])], stage.saved_format || "");
+        function saveChoice(item, idKey, rulesKey, rules) {
+          if (item) {
+            stage[idKey] = item.id;
+            stage[rulesKey] = rules;
+          } else {
+            delete stage[idKey];
+            delete stage[rulesKey];
+          }
+        }
+        savedRole.addEventListener("change", () => {
+          const item = library.roles.find(({ id }) => id === savedRole.value);
+          saveChoice(item, "saved_role", "role_rules", item ?
+            [libraryValue(item, "description"), libraryValue(item, "rules"),
+              item.skills.length ? t("runnerWindow.skillGuidance", { names: item.skills.join(", ") }) : ""]
+              .filter(Boolean).join("\n") : "");
+          if (catalog.roles.includes(item?.executor_role)) role.value = stage.role = item.executor_role;
+          if (item?.format && library.formats.some(({ id }) => id === item.format)) {
+            savedFormat.value = item.format;
+            savedFormat.dispatchEvent(new Event("change"));
+          }
+        });
+        savedFormat.addEventListener("change", () => {
+          const item = library.formats.find(({ id }) => id === savedFormat.value);
+          saveChoice(item, "saved_format", "format_rules", item ? libraryValue(item, "instructions") : "");
+        });
         const executor = rwSelect(options, stage.executor || "auto");
         const fallback = rwInput(Array.isArray(stage.fallback) ? stage.fallback.join(", ") : stage.fallback || "");
         const question = rwInput(stage.confirm || "");
@@ -633,6 +672,7 @@ function runnerView() {
         return el("fieldset", { class: "runner-form" }, el("legend", { text: rw("stage", { count: index + 1 }) }),
           rwActions(rwField("stageId", ident), rwField("title", titleInput)),
           rwActions(rwField("executionRole", role), rwField("executor", executor), rwField("fallback", fallback)),
+          rwActions(rwField("savedRole", savedRole), rwField("savedFormat", savedFormat)),
           rwField("request", prompt), rwField("goal", acceptance), rwField("verify", verify), rwField("confirmation", question),
           rwActions(...buttons));
       }));
@@ -658,7 +698,7 @@ function runnerView() {
     });
     const save = rwButton("saveScenario", (event) => act(event.currentTarget, async () => {
       const name = id.value.trim();
-      if (catalog.scenarios.some((item) => item.name === name) && !window.confirm(rw("replaceScenario", { name }))) return;
+      if (catalog.scenarios.some((item) => !item.builtin && item.name === name) && !window.confirm(rw("replaceScenario", { name }))) return;
       await call("scenario-save", { name, scenario: { ...original, title: title.value, stages } });
       catalog = await call("catalog");
       rwOptions(picker, [["", rw("chooseScenario")], ...catalog.scenarios.map((item) => [item.name, item.title || item.name])], name);
