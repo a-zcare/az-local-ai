@@ -700,7 +700,7 @@ function runnerView() {
     });
     const save = rwButton("saveScenario", (event) => act(event.currentTarget, async () => {
       const name = id.value.trim();
-      if (catalog.scenarios.some((item) => !item.builtin && item.name === name) && !window.confirm(rw("replaceScenario", { name }))) return;
+      if (catalog.scenarios.some((item) => item.name === name) && !window.confirm(rw("replaceScenario", { name }))) return;
       await call("scenario-save", { name, scenario: { ...original, title: title.value, stages } });
       catalog = await call("catalog");
       rwOptions(picker, [["", rw("chooseScenario")], ...catalog.scenarios.map((item) => [item.name, item.title || item.name])], name);
