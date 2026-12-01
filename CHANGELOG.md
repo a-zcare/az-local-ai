@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Added the bilingual built-in task library and reset in Settings. Runner tasks
-  and scenario stages can use saved roles and formats.
+  and scenario stages can use saved roles and formats with explicit control labels.
+- Folder selection in UI automation records the action without opening a desktop dialog.
 - Setup distinguishes missing, outdated and changed Agent Kit skills, previews
   the differences, and backs up recognized older skills before updating them.
 
