@@ -117,10 +117,6 @@ def watch_show_requests(window, base, state):
                 except (OSError, ValueError):
                     view = ""
                 try:
-                    request.unlink()
-                except OSError:
-                    pass
-                try:
                     if view and str(view).isalnum():
                         window.load_url(section_url(base, view))
                     window.show()
@@ -129,6 +125,10 @@ def watch_show_requests(window, base, state):
                     time.sleep(0.3)
                     window.on_top = False
                 except Exception:  # window is closing
+                    pass
+                try:
+                    request.unlink()  # acknowledge only after the window was shown
+                except OSError:
                     pass
             time.sleep(0.4)
 
