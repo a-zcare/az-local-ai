@@ -437,9 +437,11 @@ def rollback(source):
     revisions = source.get("revisions") or []
     if len(revisions) < 2:
         raise ValueError(f"No prior revision for {source['name']}")
-    dropped = revisions.pop()
-    if dropped not in revisions:
-        discard(source, dropped, keep=None)
+    candidate = dict(source, revisions=revisions[:-1])
+    _, licensed = inspect(candidate)
+    source.update(candidate, license=licensed, enabled=source["enabled"] and licensed)
+    if not licensed:
+        warn(f"{source['name']}: previous revision has no LICENSE; source disabled")
     print(f"{source['name']}: rolled back to {label(source)}")
 
 

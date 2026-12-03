@@ -79,6 +79,14 @@ def write_private(path, text):
     os.replace(temp, path)
 
 
+def task_library():
+    current = settings.load_library(ROLES_FILE)
+    seeded = settings.with_defaults(current)
+    if seeded != current:
+        write_private(ROLES_FILE, json.dumps(seeded, ensure_ascii=False, indent=2) + "\n")
+    return seeded
+
+
 def load_token(create=True):
     try:
         token = TOKEN_FILE.read_text(encoding="utf-8").strip()
@@ -397,7 +405,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(HTTPStatus.OK, parity.preferences(CONFIG))
         if url.path == "/api/settings/roles":
             try:
-                return self.send(HTTPStatus.OK, settings.load_library(ROLES_FILE))
+                with self.server.settings_lock:
+                    library = task_library()
+                return self.send(HTTPStatus.OK, library)
             except (OSError, ValueError):
                 return self.send(HTTPStatus.BAD_GATEWAY, {"error": "Unable to read roles.json."})
         if url.path == "/api/settings/skills":
@@ -508,7 +518,7 @@ class Handler(BaseHTTPRequestHandler):
             if not ui["sections"]["setup"]:
                 return self.send(HTTPStatus.FORBIDDEN, {"error": "Setup is disabled in Settings."})
             step, action = data.get("step"), data.get("action")
-            if not isinstance(step, str) or step not in setup_wizard.SOURCES or action not in ("install", "connect"):
+            if not isinstance(step, str) or step not in setup_wizard.SOURCES or action not in ("install", "connect", "update") or (action == "update" and step != "kit"):
                 return self.send(HTTPStatus.BAD_REQUEST, {"error": "Invalid setup action."})
             if path == "/api/setup/plan":
                 if data.keys() != {"step", "action"}:
@@ -592,7 +602,7 @@ class Handler(BaseHTTPRequestHandler):
                         merged = settings.merge_ui(settings.load_ui(UI_FILE), patch)
                         target = UI_FILE
                     else:
-                        current = settings.load_library(ROLES_FILE)
+                        current = task_library()
                         if current["revision"] != data.get("revision"):
                             return self.send(HTTPStatus.CONFLICT, {"error": "Settings changed. Reopen the section and retry."})
                         merged = settings.edit_library(current, data)

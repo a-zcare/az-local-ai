@@ -3,3 +3,5 @@
 b1a19638c09d880633be058291dd5eed9d7f9d7e:agents/setup_wizard.py:generic-api-key:28
 b1a19638c09d880633be058291dd5eed9d7f9d7e:agents/setup_wizard.py:generic-api-key:29
 b1a19638c09d880633be058291dd5eed9d7f9d7e:agents/setup_wizard.py:generic-api-key:30
+# Public SHA-256 of az-api/SKILL.md at KIT_REF in the first task-library commit.
+8a918bb29f7dc399b6226ee33e82eca4f16bd54b:agents/setup_wizard.py:generic-api-key:21

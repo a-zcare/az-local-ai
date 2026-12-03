@@ -34,8 +34,6 @@ class SetupWizard(unittest.TestCase):
             }
             return output[command]
 
-        config = {"sources": [{"name": "az-agent-kit", "url": setup.SOURCES["kit"], "license": True,
-                               "revisions": [setup.KIT_REF]}] if present else []}
         with (patch.dict(os.environ, {"WSL_DISTRO_NAME": "Ubuntu"}),
               patch.object(setup, "probe", side_effect=mocked_probe),
               patch.object(setup.shutil, "which", side_effect=lambda name: f"/fixture/bin/{name}" if present else None),
@@ -45,8 +43,7 @@ class SetupWizard(unittest.TestCase):
                                        "gh": "Logged in to github.com"}[argv[0]], stderr="")),
               patch("models.gpu_memory", return_value=[{}] if present else []),
               patch("models.local_models", return_value=[{"name": setup.GEMMA}] if present else []),
-              patch("skill_kit.config", return_value=config),
-              patch.object(Path, "is_file", return_value=present)):
+              patch.object(setup, "kit_state", return_value=(ready, {}))):
             result = setup.check()
         return result["resume"], {row["id"]: row for row in result["steps"]}
 

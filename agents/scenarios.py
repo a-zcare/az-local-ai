@@ -40,7 +40,7 @@ def validate(data, name=None):
             raise ValueError(f"{where}: stage must be a mapping")
         unknown = set(stage) - {"id", "title", "role", "executor", "fallback", "switch_on",
                                 "timeout_min", "confirm", "prompt", "acceptance", "verify",
-                                "critical", "priority"}
+                                "critical", "priority", "saved_role", "saved_format", "role_rules", "format_rules"}
         if unknown:
             raise ValueError(f"{where}: unknown keys {', '.join(sorted(unknown))}")
         sid = stage.get("id")
@@ -65,6 +65,10 @@ def validate(data, name=None):
         timeout = stage.get("timeout_min")
         if timeout is not None and (not isinstance(timeout, int) or not 1 <= timeout <= 1440):
             raise ValueError(f"{where}: timeout_min must be 1..1440")
+        for key, limit in (("saved_role", 36), ("saved_format", 36), ("role_rules", 12000), ("format_rules", 8000)):
+            value = stage.get(key, "")
+            if not isinstance(value, str) or len(value) > limit:
+                raise ValueError(f"{where}: invalid {key}")
         confirm = stage.get("confirm")
         if confirm is not None and (not isinstance(confirm, str) or not confirm.strip()):
             raise ValueError(f"{where}: confirm must be a question")
@@ -114,7 +118,8 @@ def to_plan(data, request):
         fallback = stage.get("fallback", [])
         switch = stage.get("switch_on", [])
         acceptance = stage.get("acceptance") or [f"Stage {stage['id']} result is written and checked."]
-        prompt = (stage.get("prompt") or "").strip()
+        prompt = "\n\n".join(stage[key].strip() for key in ("prompt", "role_rules", "format_rules")
+                           if stage.get(key))
         tasks.append({
             "id": stage["id"], "title": stage.get("title") or stage["id"],
             "prompt": (f"Scenario «{data.get('title', data['name'])}», stage {stage['id']}.\n\n"

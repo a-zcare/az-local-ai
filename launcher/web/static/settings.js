@@ -2,9 +2,18 @@
 
 const libraryFields = {
   roles: { name: 120, description: 2000, rules: 8000, skills: 0, format: 0 },
-  templates: { name: 120, description: 2000, prompt: 8000, role: 0, format: 0 },
+  templates: { name: 120, description: 2000, prompt: 8000, role: 0, format: 0, agent: 0 },
   formats: { name: 120, instructions: 8000 },
 };
+
+function libraryValue(item, key) {
+  return (state.ui.lang === "ru" ? item.ru?.[key] : undefined) ?? item[key];
+}
+
+function libraryLabel(item) {
+  const name = libraryValue(item, "name");
+  return item.builtin ? `${name} · ${t("settings.builtin")}` : name;
+}
 
 function settingField(key, control) {
   const label = t(`settings.field.${key}`);
@@ -86,8 +95,13 @@ function libraryInput(key, limit, value) {
         el("input", { type: "checkbox", value: name, checked: value?.includes(name) }), name))
         : el("p", { class: "muted", text: t("settings.noSkills") }));
   }
+  if (key === "agent") {
+    const choices = state.libraryAgents.map(({ id }) => [id, id]);
+    if (value && !choices.some(([id]) => id === value)) choices.push([value, value]);
+    return settingField(key, optionList([["", t("settings.automatic")], ...choices], value || "", { "data-field": key }));
+  }
   if (["role", "format"].includes(key)) {
-    const entries = [["", t("settings.none")], ...state.library[`${key}s`].map(({ id, name }) => [id, name])];
+    const entries = [["", t("settings.none")], ...state.library[`${key}s`].map((item) => [item.id, libraryLabel(item)])];
     return settingField(key, optionList(entries, value || "", { "data-field": key }));
   }
   const attrs = { "data-field": key, maxlength: limit, required: key === "name" };
@@ -97,15 +111,15 @@ function libraryInput(key, limit, value) {
 
 function libraryCollection(collection) {
   const items = state.library[collection];
-  const select = optionList([["", t("settings.new")], ...items.map(({ id, name }) => [id, name])], "",
+  const select = optionList([["", t("settings.new")], ...items.map((item) => [item.id, libraryLabel(item)])], "",
     { "aria-label": t(`settings.${collection}`) });
   const form = el("form", { class: "settings-editor" });
   function renderEditor() {
     const item = items.find(({ id }) => id === select.value);
     form.replaceChildren(...Object.entries(libraryFields[collection]).map(([key, limit]) =>
-      libraryInput(key, limit, item?.[key])),
+      libraryInput(key, limit, item ? libraryValue(item, key) ?? (key === "agent" ? item.runner?.agents?.[0] : undefined) : undefined)),
     actions(el("button", { type: "submit", class: "btn", text: p("save") }),
-      item ? el("button", { type: "button", class: "btn danger", text: t("settings.remove"),
+      item && !item.builtin ? el("button", { type: "button", class: "btn danger", text: t("settings.remove"),
         onclick: () => { if (window.confirm(t("settings.removeConfirm"))) edit(item.id, null); } }) : null));
   }
   async function edit(id, values) {
@@ -113,7 +127,7 @@ function libraryCollection(collection) {
     form.setAttribute("aria-busy", "true");
     try {
       state.library = await api("/api/settings/roles", {
-        method: "PUT", body: { id, collection, values, revision: state.library.revision },
+        method: "PUT", body: { id, collection, values, revision: state.library.revision, lang: state.ui.lang },
       });
       renderSettingsLibrary(collection, values ? id : "");
       toast(t("settings.saved"));
@@ -141,7 +155,21 @@ function renderSettingsLibrary(active, item) {
   if (!host || !state.library) return;
   const opened = new Set([...host.querySelectorAll("details[open]")].map((node) => node.dataset.collection));
   if (active) opened.add(active);
-  host.replaceChildren(...Object.keys(libraryFields).map(libraryCollection));
+  host.replaceChildren(actions(el("button", { type: "button", class: "btn", text: t("settings.resetLibrary"),
+    onclick: async (event) => {
+      if (!window.confirm(t("settings.resetLibraryConfirm"))) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        state.library = await api("/api/settings/roles", { method: "PUT", body: { reset: true, revision: state.library.revision } });
+        renderSettingsLibrary();
+        toast(t("settings.saved"));
+      } catch (error) {
+        toast(t("actions.failed", { error: error.message }));
+      } finally {
+        button.disabled = false;
+      }
+    } })), ...Object.keys(libraryFields).map(libraryCollection));
   host.querySelectorAll("details").forEach((node) => {
     node.open = opened.has(node.dataset.collection);
     if (node.dataset.collection === active) {
@@ -155,10 +183,12 @@ function renderSettingsLibrary(active, item) {
 
 async function loadSettingsLibrary() {
   try {
-    const [library, catalog] = await Promise.all([api("/api/settings/roles"),
-      api("/api/settings/skills").catch(() => ({ skills: [] }))]);
+    const [library, catalog, registry] = await Promise.all([api("/api/settings/roles"),
+      api("/api/settings/skills").catch(() => ({ skills: [] })),
+      api("/api/agents/status").catch(() => ({ agents: [] }))]);
     state.library = library;
     state.librarySkills = catalog.skills;
+    state.libraryAgents = registry.agents.filter(({ enabled, state }) => enabled && state === "ready");
     renderSettingsLibrary();
   } catch (error) {
     if ($("settings-library")) $("settings-library").textContent = t("actions.failed", { error: error.message });
@@ -189,8 +219,7 @@ function localSafetySetting() {
 
 function settingsView() {
   const library = el("div", { id: "settings-library" });
-  if (state.library) library.append(...Object.keys(libraryFields).map(libraryCollection));
-  else library.textContent = t("settings.loading");
+  library.textContent = t("settings.loading");
   return [el("div", { class: "settings-grid" }, interfaceSettings(), defaultSettings(), visibilitySettings(), localSafetySetting(),
     el("section", { class: "card settings-library-card" }, el("h2", { text: t("settings.library") }), library))];
 }

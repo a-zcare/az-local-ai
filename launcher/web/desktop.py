@@ -44,6 +44,8 @@ def project_path(value):
 
 
 def choose_folder():
+    if suppressed("choose-folder", None):
+        return ""
     if WSL:
         return windows_script("""
 Add-Type -AssemblyName System.Windows.Forms

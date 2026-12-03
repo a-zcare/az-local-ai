@@ -108,6 +108,23 @@ class SkillKitTests(unittest.TestCase):
         self.assertEqual(self.config()["sources"], [])
         self.assertFalse(clone.exists())
 
+    def test_git_rollback_rechecks_license_and_preserves_managed_pins(self):
+        work, bare = self.upstream(licensed=False)
+        first = self.git(work, "rev-parse", "HEAD")
+        self.run_kit("add-source", "--name", "kit", "--git", str(bare))
+        (work / "LICENSE").write_text("MIT\n")
+        second = self.commit(work, "add license")
+        self.run_kit("update-source", "--name", "kit")
+        self.run_kit("enable-source", "--name", "kit")
+
+        self.run_kit("rollback", "--name", "kit")
+        source = self.config()["sources"][0]
+        self.assertEqual(source["revisions"], [first])
+        self.assertFalse(source["enabled"])
+        self.assertFalse(source["license"])
+        self.assertEqual(self.git(source["path"], "rev-parse", f"refs/az/pins/{second}"), second)
+        self.run_kit("enable-source", "--name", "kit", ok=False)
+
     def test_git_source_never_runs_hooks_or_installers(self):
         work, bare = self.upstream()
         marker = self.base / "ran"

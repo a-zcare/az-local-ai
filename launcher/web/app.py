@@ -51,6 +51,99 @@ def detach_console():
 
 use_local_venv()
 
+# ---- One instance per user -------------------------------------------------------------
+# A second launch must not add another window and tray icon: it asks the running copy to
+# show its window (request file) and exits. If the running copy does not pick the request
+# up within a few seconds, the user is told that AZ AI Center (new) is already running.
+def _instance_dir():
+    if WINDOWS:
+        return HERE
+    base = Path(os.environ.get("XDG_RUNTIME_DIR") or Path.home() / ".cache") / "az-ai-center"
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+SHOW_REQUEST = "show-request.json"
+_instance_handle = None
+
+
+def acquire_single_instance():
+    """True if this process is the only launcher; keeps the lock for the process lifetime."""
+    global _instance_handle
+    if WINDOWS:
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        handle = kernel32.CreateMutexW(None, False, "Local\\AZAICenterNew-" + os.environ.get("USERNAME", "user"))
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            return False
+        _instance_handle = handle
+        return True
+    import fcntl
+    lock = open(_instance_dir() / "launcher.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        return False
+    _instance_handle = lock
+    return True
+
+
+def ask_running_instance(view):
+    """Ask the running launcher to show itself; False if it did not answer."""
+    request = _instance_dir() / SHOW_REQUEST
+    request.write_text(json.dumps({"view": view or ""}), encoding="utf-8")
+    for _ in range(25):
+        time.sleep(0.2)
+        if not request.exists():
+            return True
+    return False
+
+
+def watch_show_requests(window, base, state):
+    """Running copy: bring the window back when another launch asks for it."""
+    request = _instance_dir() / SHOW_REQUEST
+    try:
+        request.unlink()
+    except OSError:
+        pass
+
+    def loop():
+        while not state["quitting"]:
+            if request.exists():
+                try:
+                    view = json.loads(request.read_text(encoding="utf-8")).get("view") or ""
+                except (OSError, ValueError):
+                    view = ""
+                try:
+                    if view and str(view).isalnum():
+                        window.load_url(section_url(base, view))
+                    window.show()
+                    window.restore()
+                    window.on_top = True   # bring to the foreground, then behave normally again
+                    time.sleep(0.3)
+                    window.on_top = False
+                except Exception:  # window is closing
+                    pass
+                try:
+                    request.unlink()  # acknowledge only after the window was shown
+                except OSError:
+                    pass
+            time.sleep(0.4)
+
+    threading.Thread(target=loop, daemon=True).start()
+
+
+def tell_already_running():
+    message = "AZ AI Center (new) is already running. Open it from the tray icon.\n\nAZ AI Center (new) уже запущен — откройте его через значок в трее."
+    if WINDOWS:
+        import ctypes
+        ctypes.windll.user32.MessageBoxW(None, message, TITLE, 0x40)
+    else:
+        print(message, file=sys.stderr)
+
+
 
 def settings():
     """launcher.json next to app.py on Windows: {distro, user, runtime}."""
@@ -223,6 +316,8 @@ def run_window(base, view, smoke):
     window.events.minimized += on_minimized
 
     def started():
+        if not smoke:
+            watch_show_requests(window, base, state)
         if WINDOWS:
             state["tray"] = start_windows_tray(window, base, state)
         else:
@@ -292,6 +387,10 @@ def main():
     args = parser.parse_args()
     if not args.smoke:
         detach_console()
+    if not args.smoke and not args.browser and not acquire_single_instance():
+        if not ask_running_instance(args.view):
+            tell_already_running()
+        return 0
     try:
         base = ensure_server()
     except (RuntimeError, OSError, subprocess.SubprocessError) as error:
