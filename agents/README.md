@@ -195,7 +195,9 @@ az-agents skills enable                               # global switch; disable s
   checked out or executed: no installers, hooks, submodules, LFS filters or
   scripts of the source run. `update-source` fetches the ref, checks that the new
   commit still has skills and a root `LICENSE`, and only then pins it; otherwise
-  the previous pin stays. `rollback --name N` returns to the previous pin.
+  the previous pin stays. `rollback --name N` checks the previous catalog and
+  returns to its pin. If that revision has no license, the source is disabled.
+  Rollback preserves the cached Git objects and snapshots.
 - **Local** sources link to a folder without copying and are read live.
   `--copy` stores a snapshot in `kits/<name>/<digest>`; `update-source` takes a
   new snapshot and `rollback` returns to the previous one. Removing a linked
