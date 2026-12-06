@@ -28,6 +28,7 @@
 #   az-agents queue list|show|edit|move|priority|remove|pause|resume [TASK]
 #   az-agents handoff TASK --to EXECUTOR [--reason T] [--next T]   one executor per task
 #   az-agents scenario list|show|run|save [NAME]   stage pipelines (scenarios/*.yaml)
+#   az-agents kit configure PATH|where|<azkit command>   AZ Agent Kit engine (route, context, profiles, memory, evaluate)
 #   az-agents executors list|set ID key=value      model registry, roles, priority
 #   az-agents inbox list|answer TASK yes|no        questions waiting for confirmation
 set -uo pipefail
@@ -57,6 +58,12 @@ fi
 if [[ "${1:-}" == profile || "${1:-}" == profiles ]]; then
   center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
   exec python3 "$center_root/agents/profiles.py" "${@:2}"
+fi
+
+# AZ Agent Kit engine from a checkout the user configured; never from fetched skill sources.
+if [[ "${1:-}" == kit ]]; then
+  center_root="${AZ_CENTER_ROOT:-$(cat "$HOME/.local/bin/az-center-root" 2>/dev/null || printf '%s' "$HOME/dev/az-local-ai")}"
+  exec python3 "$center_root/agents/kit_engine.py" "${@:2}"
 fi
 
 # Backups use their own settings and never source the runner shell configuration.
