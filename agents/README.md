@@ -190,7 +190,7 @@ az-agents skills enable                               # global switch; disable s
 
 #### Kit engine (`az-agents kit`)
 
-AZ Agent Kit 2.0 adds an engine (`azkit`) for routing, context budgets, profession
+AZ Agent Kit has an engine (`azkit`) for routing, context budgets, profession
 profiles, providers, memory, handoff and evaluation. AZ AI Center runs it only from
 a checkout you name; code in fetched Git sources is never executed.
 

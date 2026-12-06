@@ -56,7 +56,7 @@ def check(path):
     script = root / "scripts" / "azkit.py"
     package = root / "azkit" / "__init__.py"
     if not script.is_file() or not package.is_file():
-        raise EngineError(f"{root} is not an AZ Agent Kit checkout with the azkit engine (version 2.0 or later)")
+        raise EngineError(f"{root} is not an AZ Agent Kit checkout with the azkit engine")
     if hasattr(os, "getuid"):
         for item in (root, script, package):
             info = item.stat()
