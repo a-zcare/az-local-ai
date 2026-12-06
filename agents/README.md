@@ -188,6 +188,28 @@ az-agents skills license --name az-agent-kit
 az-agents skills enable                               # global switch; disable stops prompt injection
 ```
 
+#### Kit engine (`az-agents kit`)
+
+AZ Agent Kit 2.0 adds an engine (`azkit`) for routing, context budgets, profession
+profiles, providers, memory, handoff and evaluation. AZ AI Center runs it only from
+a checkout you name; code in fetched Git sources is never executed.
+
+```bash
+git clone https://github.com/a-zcare/az-agent-kit ~/work/az-agent-kit   # review it first
+az-agents kit configure ~/work/az-agent-kit     # or set AZ_AGENT_KIT_HOME
+az-agents kit where
+az-agents kit route "fix the failing login test" --explain
+az-agents kit context --skills az-review --level compact --report
+az-agents kit profiles resolve developer,designer
+az-agents kit skills evaluate az-review --provider mock --repeats 3
+az-agents kit unconfigure
+```
+
+`az-agents profile ...` stays the launcher's own profiles; kit profiles are under
+`az-agents kit profiles ...`. A path inside `~/.local/share/az-agents/kits` or
+`custom`, a folder owned by another user or a world-writable file is refused.
+The web launcher's Agent Kit page is unchanged and does not show the engine.
+
 #### Sources
 
 - **Git** sources are fetched into a private bare clone in

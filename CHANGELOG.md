@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added `az-agents kit` to run the AZ Agent Kit engine (routing, context budgets,
+  profiles, providers, memory, evaluation) from an explicitly configured local
+  checkout. Fetched skill sources are never executed.
+
 - Added the bilingual built-in task library and reset in Settings. Runner tasks
   and scenario stages can use saved roles and formats with explicit control labels.
 - Folder selection in UI automation records the action without opening a desktop dialog.
