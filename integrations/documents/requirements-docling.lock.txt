@@ -69,7 +69,7 @@ omegaconf==2.4.0
 opencv-python-headless==5.1.0.95
 openpyxl==3.1.5
 packaging==26.4
-pandas==3.1.1
+pandas==3.1.2
 pillow==13.0.0
 pluggy==1.7.0
 polyfactory==3.5.0
