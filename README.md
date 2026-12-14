@@ -1,6 +1,8 @@
 # AZ AI Center 3.0
 
-A Windows desktop launcher for Claude Code, Codex and optional local Qwen via Ollama. Use it to open coding agents in a project, switch agents when a quota is reached, manage a persistent task queue and launch local AI services.
+A desktop launcher for Claude Code, Codex and optional local Qwen via Ollama. Open agents in a project, switch providers when a quota is reached, manage a persistent task queue and start local AI services.
+
+Windows uses the classic launcher with WSL2. The [web launcher preview](launcher/web/README.md) runs on Windows and Linux.
 
 [Русский](README.ru.md) · [Download v3.0.0](https://github.com/a-zcare/az-local-ai/releases/tag/v3.0.0) · [Changelog](CHANGELOG.md) · [Licenses](THIRD_PARTY_LICENSES.md)
 
