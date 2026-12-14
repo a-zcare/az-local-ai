@@ -38,7 +38,7 @@ cuda-toolkit==13.0.3.0
 cycler==0.12.1
 dill==0.4.1
 einops==0.8.2
-filelock==4.2.4
+filelock==4.3.0
 fonttools==4.69.1
 frozenlist==1.8.0
 fsspec==2026.9.0
